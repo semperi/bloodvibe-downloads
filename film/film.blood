@@ -1,0 +1,1321 @@
+/// The launch film "v4". 42 seconds, 1920x1080, 30 frames a second.
+/// One scene unit is one metre. Four sets, one after the other:
+/// the drop (0-3), the slow apps (3-8), the towers (8-23), the icon (23-26.8), the board (26.8-42).
+/// The towers keep their own clock: the snap is at SNAP seconds after TOWERS.
+namespace bloodshot.film
+
+priv const SNAP: f32 = 6.0
+priv const TOWERS: f32 = 14.0
+priv const LENGTH_MS: u64 = 42000
+priv const RINGS: u64 = 260
+priv const SIDES: u64 = 36
+priv const LON: u64 = 420
+priv const LAT: u64 = 210
+priv const FACE_Z: f32 = 0.8
+priv const ICON_AT: f32 = 24.2
+priv const WAV: str = "target/film.wav"
+priv const SERIF: u8 = 16u8
+priv const MONO: u8 = 17u8
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+priv fn smooth(a: f32, b: f32, t: f32) -> f32 {
+    let u = ui.clamp01((t - a) / (b - a))
+    u * u * (3.0 - 2.0 * u)
+}
+priv fn hash(n: u64, salt: u64) -> f32 {
+    bloodshot.fract01(std.f32.sin(n.to_f32() * 12.9898 + salt.to_f32() * 78.233) * 4375.8545)
+}
+
+// ---- the two towers -------------------------------------------------------
+
+/// Half the distance between the towers. It grows in three pulls.
+priv fn gap(t: f32) -> f32 {
+    2.7 + 0.45 * smooth(3.2, 3.9, t) + 0.6 * smooth(4.2, 4.8, t) + 0.75 * smooth(5.1, 5.95, t) + 0.5 * smooth(6.0, 7.2, t)
+}
+priv fn hold_design(t: f32) -> bloodshot.V3 { v(0.8 - gap(t), 5.1, 0.2) }
+priv fn hold_app(t: f32) -> bloodshot.V3 { v(gap(t) - 0.8, 0.9, 0.2) }
+priv fn middle(t: f32) -> bloodshot.V3 { spine(0.5, if t < SNAP { t } else { SNAP }) }
+
+// ---- the red line ---------------------------------------------------------
+
+priv fn spine(s: f32, t: f32) -> bloodshot.V3 {
+    let p = hold_design(t).lerp(hold_app(t), s)
+    let slack = 0.62 * (1.0 - smooth(3.2, 5.6, t)) + 0.02
+    let strain = smooth(4.2, 5.95, t)
+    let whip = if t > SNAP { std.f32.exp(-(t - SNAP) * 1.4) * 0.24 } else { 0.028 * strain }
+    let wave = std.f32.sin(s * 18.85) * std.f32.sin(t * 61.0)
+    let after = std.f32.sin(s * 25.0 - t * 15.0)
+    let shake = if t > SNAP { after } else { wave }
+    p.add(v(0.0, -slack * 4.0 * s * (1.0 - s) + whip * shake * std.f32.sin(s * 3.1416),
+            whip * 0.7 * shake * std.f32.sin(s * 3.1416)))
+}
+
+priv fn thickness(s: f32, t: f32) -> f32 {
+    let pull = smooth(3.2, 5.95, t)
+    let body = 0.135 - 0.092 * pull
+    let ends = 0.34 * std.f32.exp(-s / 0.035) + 0.34 * std.f32.exp(-(1.0 - s) / 0.035)
+    let beads = 1.0 + (0.16 + 0.3 * pull) * std.f32.sin(s * 58.0 - t * 2.6) * std.f32.sin(s * 23.0 + t * 1.3)
+    let d = (s - 0.5) / 0.055
+    let neck = 1.0 - 0.93 * smooth(5.0, SNAP, t) * std.f32.exp(-d * d)
+    body * beads * neck + ends
+}
+
+/// One half of the line. Side 0 leaves the design. Side 1 leaves the app.
+@derive(Copy)
+priv struct Line { side: u64, grow: f32 }
+
+priv fn Line.ring(l: Line, u: f32, t: f32) -> (bloodshot.V3, f32) {
+    let after = if t > SNAP { t - SNAP } else { 0.0 }
+    let reach = 0.5 * (1.0 - 0.72 * (1.0 - std.f32.exp(-after * 2.3)))
+    let s = if l.grow < 1.0 { u * l.grow } else if l.side == 0 { u * reach } else { 1.0 - u * reach }
+    let r = thickness(s, t)
+    if l.grow < 1.0 {
+        let tip = std.f32.min(1.0, (1.0 - u) * 30.0)
+        r = (r + 0.1 * smooth(0.8, 0.97, u)) * smooth(0.0, 0.3, l.grow) * std.f32.sqrt(std.f32.max(0.0004, 1.0 - (1.0 - tip) * (1.0 - tip)))
+    }
+    if t > SNAP {
+        let grow = 1.0 - std.f32.exp(-after * 5.0)
+        let d = (u - 0.93) / 0.05
+        r = r + 0.15 * grow * std.f32.exp(-d * d)
+        if u > 0.95 {
+            let e = (u - 0.95) / 0.05
+            r = r * std.f32.sqrt(std.f32.max(0.0004, 1.0 - e * e))
+        }
+    }
+    (spine(s, t), r)
+}
+
+impl bloodshot.PatchSource for Line {
+    fn sample_vertex(l: Line, index: u64, t_ns: u64) -> bloodshot.PatchVertex {
+        let t = bloodshot.secs(t_ns) - TOWERS
+        let u = (index / (SIDES + 1)).to_f32() / RINGS.to_f32()
+        let a = std.f32.TAU * (index % (SIDES + 1)).to_f32() / SIDES.to_f32()
+        let (p, r) = l.ring(u, t)
+        let h: f32 = 0.0015
+        let (p0, r0) = l.ring(std.f32.max(0.0, u - h), t)
+        let (p1, r1) = l.ring(std.f32.min(1.0, u + h), t)
+        let run = p1.sub(p0)
+        let along = run.unit()
+        let side = along.cross(v(0.0, 0.0, 1.0)).unit()
+        let up = side.cross(along)
+        let out = side.mul(std.f32.cos(a)).add(up.mul(std.f32.sin(a)))
+        let slope = (r1 - r0) / std.f32.max(0.0001, run.length())
+        bloodshot.PatchVertex { point: p.add(out.mul(r)), normal: out.sub(along.mul(slope)).unit() }
+    }
+}
+
+priv fn grid(cols: u64, rows: u64, flip: bool) -> bloodshot.Mesh3D {
+    // The rest shape is a small tube. Every frame replaces its points.
+    let m = bloodshot.Mesh3D {}
+    for j in 0..=rows {
+        for i in 0..=cols {
+            let a = std.f32.TAU * i.to_f32() / cols.to_f32()
+            let n = v(std.f32.cos(a), 0.0, std.f32.sin(a))
+            m.positions.push(n.add(v(0.0, j.to_f32() * 0.01, 0.0)))
+            m.normals.push(n)
+            m.uvs.push(bloodshot.UV3D { u: i.to_f32() / cols.to_f32(), v: j.to_f32() / rows.to_f32() })
+        }
+    }
+    for j in 0..rows {
+        for i in 0..cols {
+            let a = (j * (cols + 1) + i).to_u32()
+            let b = a + 1u32
+            let c = a + (cols + 1).to_u32()
+            let d = c + 1u32
+            if flip {
+                m.indices.push(a); m.indices.push(b); m.indices.push(c)
+                m.indices.push(b); m.indices.push(d); m.indices.push(c)
+            } else {
+                m.indices.push(a); m.indices.push(c); m.indices.push(b)
+                m.indices.push(b); m.indices.push(c); m.indices.push(d)
+            }
+        }
+    }
+    m
+}
+
+// ---- the flood ------------------------------------------------------------
+
+priv fn slow(p: f32) -> f32 { 0.85 * (1.0 - std.f32.exp(-p * 3.0)) + 0.22 * p }
+priv fn fill(p: f32) -> f32 {
+    let u = ui.clamp01((p - 0.85) / 0.95)
+    5.2 * u * u * u
+}
+
+/// The flood runs forward from the snap, or backward until the icon is there.
+priv struct Flood { dirs: Vec<bloodshot.V3>, lens: f32, back: bool }
+
+priv fn Flood.age(f: Flood, t: f32) -> f32 {
+    if f.back { std.f32.max(0.0, (ICON_AT - t) * 1.7) } else { std.f32.max(0.0, t - TOWERS - SNAP) }
+}
+
+priv fn Flood.reach(f: Flood, d: bloodshot.V3, p: f32) -> f32 {
+    let g = slow(p)
+    let far = 0.17 * g + fill(p)
+    for i in 0..f.dirs.len() {
+        let c = d.dot(f.dirs[i]) - 1.0
+        let k = 16.0 + 74.0 * hash(i, 5)
+        if c * k > -9.0 {
+            far = far + g * (0.16 + 0.95 * hash(i, 6) * hash(i, 7)) * smooth(0.06, 0.7, std.f32.exp(c * k)) * std.f32.max(0.0, 1.0 + 0.36 * c * k)
+        }
+    }
+    let wet = smooth(0.9, 1.6, p)
+    let ripple = std.f32.sin(d.x * 21.0 + p * 9.0) * std.f32.sin(d.y * 17.0 - p * 7.0) +
+                 0.5 * std.f32.sin((d.x + d.y) * 39.0 - p * 13.0)
+    far = far * (1.0 + 0.05 * wet * ripple)
+    // The red presses flat against the lens and never passes it.
+    let lens = f.lens * (1.0 - 0.022 * wet * (1.0 + 0.6 * ripple))
+    lens * (1.0 - std.f32.exp(-far / lens))
+}
+
+priv fn ball(a: f32, b: f32) -> bloodshot.V3 {
+    // The pole points up, away from the camera.
+    v(std.f32.sin(b) * std.f32.cos(a), std.f32.cos(b), std.f32.sin(b) * std.f32.sin(a))
+}
+
+impl bloodshot.PatchSource for Flood {
+    fn sample_vertex(f: Flood, index: u64, t_ns: u64) -> bloodshot.PatchVertex {
+        let p = f.age(bloodshot.secs(t_ns)) + 0.004
+        let a = std.f32.TAU * (index % (LON + 1)).to_f32() / LON.to_f32()
+        let b = 0.002 + 3.1376 * (index / (LON + 1)).to_f32() / LAT.to_f32()
+        let h: f32 = 0.006
+        let d = ball(a, b)
+        let point = d.mul(f.reach(d, p))
+        let da = ball(a + h, b)
+        let db = ball(a, b + h)
+        let ea = da.mul(f.reach(da, p)).sub(point)
+        let eb = db.mul(f.reach(db, p)).sub(point)
+        let n = ea.cross(eb)
+        let face = if n.dot(d) < 0.0 { n.mul(-1.0) } else { n }
+        let ok = face.length() > 0.000000001
+        bloodshot.PatchVertex { point, normal: if ok { face.mul(1.0 / face.length()) } else { d } }
+    }
+}
+
+// ---- letters made of dots -------------------------------------------------
+
+priv fn letter(c: u64) -> [u32; 7] {
+    match c {
+        0 => [0u32, 0u32, 17u32, 17u32, 17u32, 10u32, 4u32]
+        1 => [4u32, 12u32, 4u32, 4u32, 4u32, 4u32, 14u32]
+        2 => [14u32, 17u32, 1u32, 6u32, 8u32, 16u32, 31u32]
+        3 => [14u32, 17u32, 1u32, 6u32, 1u32, 17u32, 14u32]
+        _ => [2u32, 6u32, 10u32, 18u32, 31u32, 2u32, 2u32]
+    }
+}
+
+/// The dots of "v1" to "v4", centered on zero.
+priv fn label(number: u64) -> Vec<bloodshot.V3> {
+    let dots: Vec<bloodshot.V3> = []
+    let step: f32 = 0.148
+    let glyphs: [u64; 2] = [0, number]
+    for g in 0..2u64 {
+        let rows = letter(glyphs[g])
+        for r in 0..7u64 {
+            for c in 0..5u64 {
+                if (rows[r] >> (4 - c).to_u32()) & 1u32 == 1u32 {
+                    dots.push(v(((g * 6 + c).to_f32() - 5.0) * step, (3.0 - r.to_f32()) * step, FACE_Z))
+                }
+            }
+        }
+    }
+    dots
+}
+
+priv fn beads(dots: [bloodshot.V3], radius: f32) -> bloodshot.SphereCloud3D {
+    let cloud = bloodshot.SphereCloud3D {}
+    for d in dots { cloud.push(d, radius) }
+    cloud
+}
+
+/// The dotted V of the app icon: x and y of each dot, from site/public/art/app-icon.svg.
+priv const LOGO: [f32; 358] = [
+    3.22, 2.53, 8.69, 2.53, 14.16, 2.53, 19.63, 2.53, 25.10, 2.53, 30.58, 2.53, 70.42, 2.53, 75.70, 2.53,
+    80.97, 2.53, 86.24, 2.53, 91.51, 2.53, 96.78, 2.53, 5.10, 7.59, 10.54, 7.59, 15.97, 7.59, 21.41, 7.59,
+    26.85, 7.59, 32.28, 7.59, 68.72, 7.59, 73.95, 7.59, 79.19, 7.59, 84.43, 7.59, 89.66, 7.59, 94.90, 7.59,
+    6.98, 12.65, 12.38, 12.65, 17.78, 12.65, 23.19, 12.65, 28.59, 12.65, 33.99, 12.65, 67.01, 12.65, 72.21, 12.65,
+    77.41, 12.65, 82.62, 12.65, 87.82, 12.65, 93.02, 12.65, 8.86, 17.71, 14.23, 17.71, 19.60, 17.71, 24.96, 17.71,
+    30.33, 17.71, 35.69, 17.71, 65.31, 17.71, 70.47, 17.71, 75.64, 17.71, 80.80, 17.71, 85.97, 17.71, 91.14, 17.71,
+    10.75, 22.76, 16.08, 22.76, 21.41, 22.76, 26.74, 22.76, 32.07, 22.76, 37.40, 22.76, 63.60, 22.76, 68.73, 22.76,
+    73.86, 22.76, 78.99, 22.76, 84.12, 22.76, 89.25, 22.76, 12.63, 27.82, 17.92, 27.82, 23.22, 27.82, 28.52, 27.82,
+    33.81, 27.82, 39.11, 27.82, 61.89, 27.82, 66.99, 27.82, 72.08, 27.82, 77.18, 27.82, 82.28, 27.82, 87.37, 27.82,
+    14.51, 32.88, 19.77, 32.88, 25.03, 32.88, 30.29, 32.88, 35.55, 32.88, 40.81, 32.88, 60.19, 32.88, 65.25, 32.88,
+    70.31, 32.88, 75.37, 32.88, 80.43, 32.88, 85.49, 32.88, 16.39, 37.94, 21.62, 37.94, 26.84, 37.94, 32.07, 37.94,
+    37.29, 37.94, 42.52, 37.94, 58.48, 37.94, 63.51, 37.94, 68.53, 37.94, 73.56, 37.94, 78.58, 37.94, 83.61, 37.94,
+    18.28, 43.00, 23.47, 43.00, 28.66, 43.00, 33.84, 43.00, 39.03, 43.00, 44.22, 43.00, 56.78, 43.00, 61.77, 43.00,
+    66.76, 43.00, 71.74, 43.00, 76.73, 43.00, 81.72, 43.00, 20.16, 48.06, 25.75, 48.06, 31.34, 48.06, 36.93, 48.06,
+    42.52, 48.06, 55.07, 48.06, 60.02, 48.06, 64.98, 48.06, 69.93, 48.06, 74.89, 48.06, 79.84, 48.06, 22.04, 53.12,
+    26.73, 53.12, 31.43, 53.12, 36.12, 53.12, 40.81, 53.12, 53.36, 53.12, 58.28, 53.12, 63.20, 53.12, 68.12, 53.12,
+    73.04, 53.12, 77.96, 53.12, 23.92, 58.18, 28.98, 58.18, 34.05, 58.18, 39.11, 58.18, 51.66, 58.18, 56.54, 58.18,
+    61.43, 58.18, 66.31, 58.18, 71.19, 58.18, 76.08, 58.18, 25.81, 63.24, 31.60, 63.24, 37.40, 63.24, 49.95, 63.24,
+    54.80, 63.24, 59.65, 63.24, 64.50, 63.24, 69.35, 63.24, 74.19, 63.24, 27.69, 68.29, 35.69, 68.29, 48.25, 68.29,
+    53.06, 68.29, 57.87, 68.29, 62.69, 68.29, 67.50, 68.29, 72.31, 68.29, 29.57, 73.35, 33.99, 73.35, 46.54, 73.35,
+    51.32, 73.35, 56.10, 73.35, 60.87, 73.35, 65.65, 73.35, 70.43, 73.35, 31.87, 78.41, 44.84, 78.41, 49.58, 78.41,
+    54.32, 78.41, 59.06, 78.41, 63.80, 78.41, 68.55, 78.41, 31.96, 83.47, 43.13, 83.47, 47.84, 83.47, 52.54, 83.47,
+    57.25, 83.47, 61.96, 83.47, 66.66, 83.47
+]
+
+// ---- cameras --------------------------------------------------------------
+
+@derive(Copy)
+priv struct Key { t: f32, eye: bloodshot.V3, at: bloodshot.V3, focal: f32 }
+priv fn key(t: f32, eye: bloodshot.V3, at: bloodshot.V3, focal: f32) -> Key { Key { t, eye, at, focal } }
+
+priv fn curve(a: f32, b: f32, c: f32, d: f32, ts: [f32; 4], t: f32) -> f32 {
+    let span = ts[2] - ts[1]
+    let u = (t - ts[1]) / span
+    let mb = if ts[1] > ts[0] { (c - a) / (ts[2] - ts[0]) * span } else { 0.0 }
+    let mc = if ts[3] > ts[2] { (d - b) / (ts[3] - ts[1]) * span } else { 0.0 }
+    let u2 = u * u
+    let u3 = u2 * u
+    b * (2.0*u3 - 3.0*u2 + 1.0) + mb * (u3 - 2.0*u2 + u) + c * (3.0*u2 - 2.0*u3) + mc * (u3 - u2)
+}
+
+/// A smooth path through the keys. `hit` is the size of the shake in metres.
+priv fn travel(k: [Key], t: f32, hit: f32) -> bloodshot.Camera3D {
+    let n = k.len()
+    let i: u64 = 0
+    while i + 2 < n && t >= k[i + 1].t { i = i + 1 }
+    let a = k[if i > 0 { i - 1 } else { 0 }]
+    let b = k[i]
+    let c = k[i + 1]
+    let d = k[if i + 2 < n { i + 2 } else { n - 1 }]
+    let ts: [f32; 4] = [a.t, b.t, c.t, d.t]
+    let q = std.num.clamp<f32>(t, k[0].t, k[n - 1].t)
+    let eye = v(curve(a.eye.x, b.eye.x, c.eye.x, d.eye.x, ts, q), curve(a.eye.y, b.eye.y, c.eye.y, d.eye.y, ts, q),
+                curve(a.eye.z, b.eye.z, c.eye.z, d.eye.z, ts, q))
+    let at = v(curve(a.at.x, b.at.x, c.at.x, d.at.x, ts, q), curve(a.at.y, b.at.y, c.at.y, d.at.y, ts, q),
+               curve(a.at.z, b.at.z, c.at.z, d.at.z, ts, q))
+    let focal = curve(a.focal, b.focal, c.focal, d.focal, ts, q)
+    let aim = at.add(v(std.f32.sin(t * 71.0) * hit, std.f32.sin(t * 83.0 + 1.0) * hit, 0.0))
+    bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.24, focal, 9.0)
+}
+
+/// One hard knock at `at` that dies in about half a second.
+priv fn knock(t: f32, at: f32, size: f32) -> f32 {
+    if t < at { 0.0 } else { size * std.f32.exp(-(t - at) * 7.0) }
+}
+
+priv fn camera(t: f32) -> bloodshot.Camera3D {
+    if t < 3.0 {
+        let k: [Key; 6] = [
+            key(0.0, v(0.4, 3.95, 2.75), v(0.0, 3.6, 1.5), 0.25)
+            key(0.55, v(0.6, 2.35, 3.0), v(0.0, 2.35, 1.5), 0.25)
+            key(1.0, v(0.8, 0.5, 3.8), v(0.0, 0.35, 1.5), 0.24)
+            key(1.5, v(-0.7, 0.45, 4.3), v(0.0, 0.8, 1.0), 0.24)
+            key(2.05, v(-1.3, 0.7, 4.6), v(0.0, 0.85, 0.6), 0.24)
+            key(3.0, v(-3.4, 5.6, 12.5), v(0.0, 0.2, -4.0), 0.24)
+        ]
+        return travel(k, t, knock(t, 1.0, 0.05) + knock(t, 2.05, 0.09))
+    }
+    if t < 8.0 {
+        let k: [Key; 9] = [
+            key(3.0, v(-6.2, 1.5, 3.4), v(-5.0, 1.35, 0.0), 0.25)
+            key(4.05, v(-4.6, 1.2, 3.0), v(-4.9, 1.35, 0.0), 0.25)
+            key(4.4, v(-0.9, 1.6, 3.3), v(-0.1, 1.35, 0.0), 0.23)
+            key(5.35, v(0.5, 1.2, 3.0), v(0.0, 1.35, 0.0), 0.25)
+            key(5.7, v(3.6, 1.1, 5.2), v(4.8, 1.3, 0.3), 0.23)
+            key(6.35, v(3.6, 0.95, 3.6), v(4.8, 1.0, 0.8), 0.23)
+            key(6.9, v(4.0, 1.0, 3.9), v(4.8, 1.0, 0.8), 0.24)
+            key(7.6, v(4.6, 1.05, 4.1), v(4.8, 1.0, 0.8), 0.24)
+            key(8.0, v(4.7, 1.05, 4.3), v(4.8, 1.0, 0.8), 0.24)
+        ]
+        return travel(k, t, knock(t, 6.1, 0.06) + knock(t, 6.45, 0.08))
+    }
+    if t < 23.0 {
+        let k: [Key; 19] = [
+            key(8.0, v(1.6, 0.5, 4.4), v(-2.7, 1.0, 0.0), 0.25)
+            key(8.7, v(-1.2, 0.8, 5.0), v(-3.3, 1.5, 0.0), 0.24)
+            key(9.6, v(-4.4, 0.7, 4.9), v(-3.3, 2.0, 0.0), 0.24)
+            key(10.0, v(-5.0, 1.6, 4.7), v(-3.3, 2.8, 0.0), 0.24)
+            key(10.9, v(-3.4, 5.6, 5.0), v(-3.3, 3.5, 0.0), 0.24)
+            key(11.3, v(-2.3, 6.3, 5.0), v(-3.2, 4.5, 0.0), 0.24)
+            key(12.3, v(-0.4, 5.9, 5.8), v(-2.0, 4.6, 0.0), 0.24)
+            key(13.2, v(-0.9, 3.6, 9.4), v(-0.1, 3.0, 0.0), 0.25)
+            key(14.0, v(-4.1, 4.3, 3.8), v(-1.85, 5.35, 0.8), 0.25)
+            key(15.6, v(-2.5, 5.1, 3.7), v(-1.55, 5.2, 0.8), 0.25)
+            key(16.15, v(-1.3, 4.7, 2.6), v(-0.7, 3.7, 0.3), 0.23)
+            key(16.65, v(1.0, 2.1, 2.6), v(1.8, 1.4, 0.4), 0.23)
+            key(17.2, v(2.5, 0.75, 3.7), v(2.65, 0.85, 0.8), 0.25)
+            key(18.2, v(3.3, 0.95, 4.3), v(2.9, 1.0, 0.7), 0.25)
+            key(18.9, v(1.4, 1.6, 13.0), v(0.1, 3.0, 0.2), 0.42)
+            key(19.65, v(0.2, 2.3, 9.2), v(0.0, 3.0, 0.2), 0.235)
+            key(20.0, v(-0.25, 2.75, 3.7), v(0.0, 2.98, 0.2), 0.23)
+            key(21.0, v(0.75, 2.6, 3.35), v(0.0, 2.98, 0.2), 0.23)
+            key(23.0, v(1.1, 2.6, 3.3), v(0.0, 2.98, 0.2), 0.23)
+        ]
+        // The camera shakes more as the line tightens, and hits hard at the snap.
+        let strain = if t > 20.0 { 0.0 } else { 0.022 * smooth(18.6, 20.0, t) }
+        return travel(k, t, strain + knock(t, 20.0, 0.09) + knock(t, 8.7, 0.12) + knock(t, 10.0, 0.13) + knock(t, 11.3, 0.15))
+    }
+    if t < BOARD {
+        let k: [Key; 5] = [
+            key(23.0, v(1.0, 2.5, 3.9), v(0.0, 2.6, 0.0), 0.23)
+            key(24.2, v(-0.9, 2.45, 4.3), v(0.0, 2.45, 0.0), 0.24)
+            key(25.7, v(0.5, 2.4, 4.5), v(0.0, 2.3, 0.0), 0.24)
+            key(26.15, v(0.4, 2.5, 4.4), v(0.0, 2.4, 0.0), 0.24)
+            key(26.8, v(0.0, 2.72, 0.55), v(0.0, 2.72, 0.0), 0.2)
+        ]
+        return travel(k, t, knock(t, 24.2, 0.05) + knock(t, 26.0, 0.05))
+    }
+    let k: [Key; 14] = [
+        key(26.8, v(2.3, 1.1, 8.2), v(2.3, 1.1, 0.0), 0.24)
+        key(27.7, v(2.0, 1.25, 4.4), v(2.1, 1.2, 0.0), 0.24)
+        key(28.6, v(1.0, 1.35, 2.15), v(1.55, 1.5, 0.0), 0.24)
+        key(29.6, v(1.35, 1.7, 1.95), v(1.55, 1.5, 0.0), 0.24)
+        key(30.6, v(2.9, 0.75, 3.9), v(2.3, 1.05, 0.0), 0.24)
+        key(31.8, v(3.2, 0.9, 4.2), v(2.3, 1.05, 0.0), 0.24)
+        key(32.4, v(-1.0, -1.35, 2.5), v(-0.7, -1.3, 0.1), 0.24)
+        key(33.5, v(-0.5, -1.5, 2.5), v(-0.6, -1.25, 0.1), 0.24)
+        key(34.4, v(-1.5, -0.8, 4.0), v(-0.6, -0.35, 0.1), 0.23)
+        key(35.0, v(-1.1, 0.3, 6.2), v(-0.3, 0.3, 0.0), 0.24)
+        key(36.6, v(0.3, 0.4, 6.3), v(-0.3, 0.35, 0.0), 0.24)
+        key(38.0, v(0.9, 0.6, 6.4), v(-0.2, 0.4, 0.0), 0.24)
+        key(39.4, v(0.0, 1.9, 9.0), v(0.0, 1.7, 0.0), 0.25)
+        key(42.0, v(0.0, 1.9, 9.6), v(0.0, 1.7, 0.0), 0.25)
+    ]
+    travel(k, t, knock(t, 35.0, 0.035))
+}
+
+// ---- materials ------------------------------------------------------------
+
+priv fn red() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: bloodshot.V3.srgb(212u8, 24u8, 12u8), roughness: 0.16
+        clearcoat: 1.0, coat_roughness: 0.045, coat_ior: 1.42
+    }
+}
+priv fn cream() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: bloodshot.V3.srgb(246u8, 232u8, 204u8), roughness: 0.42, clearcoat: 0.25 }
+}
+priv fn dark() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: bloodshot.V3.srgb(38u8, 37u8, 38u8), roughness: 0.34, clearcoat: 0.4 }
+}
+priv fn ink(c: bloodshot.V3) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: c, roughness: 0.3, clearcoat: 0.5 }
+}
+priv fn floor() -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo: v(0.012, 0.011, 0.012), roughness: 0.2, clearcoat: 0.6, coat_roughness: 0.09 }
+}
+/// Printed paper. A little light of its own keeps the words readable.
+priv fn paper(map: bloodshot.Map3D, glow: f32, shade: f32 = 1.0) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo: v(shade, shade, shade), albedo_map: map, roughness: 0.45, clearcoat: 0.2
+        emission: v(glow, glow, glow), emissive_map: map
+    }
+}
+
+// ---- pictures, all drawn here ---------------------------------------------
+
+priv fn rgb(r: u8, g: u8, b: u8) -> bloodshot.Rgba2D {
+    let c = bloodshot.V3.srgb(r, g, b)
+    bloodshot.Rgba2D { r: c.x, g: c.y, b: c.z, a: 1.0 }
+}
+priv fn rect(mut c: bloodshot.Color2D, x: u32, y: u32, w: u32, h: u32, ink: bloodshot.Rgba2D) {
+    for j in 0..h.to_u64() { for i in 0..w.to_u64() { c.set(x + i.to_u32(), y + j.to_u32(), ink) } }
+}
+priv fn write(mut c: bloodshot.Color2D, words: str, x: f32, y: f32, size: f32, face: u8, ink: bloodshot.Rgba2D)
+    needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    c.draw_text(words, bloodshot.TextRasterOptions { size_px: size, face: face, x_px: x, y_px: y, color: ink, line_height_em: 1.0 })?
+}
+/// Fills a box of the card with the middle of the photo.
+priv fn photo(mut c: bloodshot.Color2D, src: bloodshot.Color2D, x: u32, y: u32, w: u32, h: u32) {
+    let scale = std.f32.max(w.to_f32() / src.w.to_f32(), h.to_f32() / src.h.to_f32())
+    for j in 0..h.to_u64() {
+        for i in 0..w.to_u64() {
+            let u = 0.5 + (i.to_f32() - w.to_f32() * 0.5) / (scale * src.w.to_f32())
+            let q = 0.5 + (j.to_f32() - h.to_f32() * 0.5) / (scale * src.h.to_f32())
+            c.set(x + i.to_u32(), y + j.to_u32(), src.sample(u, q, .Clamp, .Bilinear))
+        }
+    }
+}
+
+priv const PAPER: [u8; 3] = [246u8, 234u8, 208u8]
+priv fn sheet(w: u32, h: u32) -> bloodshot.Color2D { bloodshot.Color2D.fill(w, h, rgb(PAPER[0], PAPER[1], PAPER[2])) }
+
+priv fn tile(words: str, w: u32, h: u32, size: f32, face: u8, ink: bloodshot.Rgba2D, mut g: bloodshot.Geometry3D) -> bloodshot.Map3D
+    needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let c = sheet(w, h)
+    write(mut c, words, 0.0, (h.to_f32() - size) * 0.5, size, face, ink)?
+    c.upload_srgb(mut g)?
+}
+
+/// An invented slow app. It belongs to nobody.
+priv fn slow_app(which: u64, mut g: bloodshot.Geometry3D) -> bloodshot.Map3D
+    needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let c = bloodshot.Color2D.fill(1280u32, 800u32, rgb(34u8, 35u8, 38u8))
+    let line = rgb(62u8, 63u8, 68u8)
+    let soft = rgb(128u8, 130u8, 138u8)
+    let bright = rgb(232u8, 232u8, 236u8)
+    rect(mut c, 0u32, 0u32, 1280u32, 64u32, rgb(48u8, 49u8, 53u8))
+    for i in 0..3u64 { c.draw_disc(bloodshot.pt2(36.0 + 34.0 * i.to_f32(), 32.0), 10.0, soft) }
+    if which == 0 {
+        rect(mut c, 0u32, 64u32, 250u32, 736u32, rgb(41u8, 42u8, 46u8))
+        for i in 0..9u32 { rect(mut c, 30u32, 110u32 + i * 62u32, 120u32 + (i * 37u32) % 70u32, 16u32, line) }
+        write(mut c, "loading fonts", 615.0, 590.0, 52.0, ui.FACE_MEDIUM, bright)?
+    } else if which == 1 {
+        write(mut c, "syncing 1 of 214", 150.0, 250.0, 104.0, ui.FACE_MEDIUM, bright)?
+        rect(mut c, 150u32, 440u32, 980u32, 26u32, line)
+        rect(mut c, 150u32, 440u32, 44u32, 26u32, rgb(214u8, 40u8, 30u8))
+        write(mut c, "about 47 minutes left", 150.0, 510.0, 48.0, ui.FACE_REGULAR, soft)?
+    } else {
+        rect(mut c, 1000u32, 64u32, 280u32, 736u32, rgb(41u8, 42u8, 46u8))
+        for i in 0..8u32 { rect(mut c, 1030u32, 110u32 + i * 74u32, 220u32, 34u32, line) }
+        rect(mut c, 120u32, 150u32, 760u32, 520u32, rgb(236u8, 236u8, 238u8))
+        rect(mut c, 180u32, 560u32, 260u32, 66u32, rgb(40u8, 41u8, 45u8))
+        write(mut c, "change one word", 178.0, 220.0, 78.0, ui.FACE_SEMIBOLD, rgb(30u8, 31u8, 34u8))?
+        write(mut c, "save", 262.0, 570.0, 42.0, ui.FACE_MEDIUM, bright)?
+    }
+    c.upload_srgb(mut g)?
+}
+
+@derive(Copy)
+priv struct Prints {
+    apps: [bloodshot.Map3D; 3]
+    gate: bloodshot.Map3D
+    poster: bloodshot.Map3D
+    post: bloodshot.Map3D
+    page: bloodshot.Map3D
+    film: bloodshot.Map3D
+    was: bloodshot.Map3D
+    now: bloodshot.Map3D
+    smoky: bloodshot.Map3D
+    charred: bloodshot.Map3D
+    note: bloodshot.Map3D
+    dots: bloodshot.Map3D
+    names: [bloodshot.Map3D; 4]
+}
+
+priv fn name(words: str, mut g: bloodshot.Geometry3D) -> bloodshot.Map3D needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    let c = bloodshot.Color2D.fill(700u32, 90u32, rgb(18u8, 17u8, 18u8))
+    write(mut c, words, 0.0, 14.0, 62.0, MONO, rgb(236u8, 230u8, 220u8))?
+    c.upload_srgb(mut g)?
+}
+
+priv fn prints(mut g: bloodshot.Geometry3D) -> Prints needs { bloodshot.Host, bloodshot.TextHost } fails { bloodshot.Error } {
+    let _ = bloodshot.register_font_file("assets/film/fraunces-900.ttf", SERIF)
+    let _ = bloodshot.register_font_file("assets/film/mono.ttf", MONO)
+    let raw = bloodshot.decode_image_rgba("assets/film/dish.png")?
+    let dish = bloodshot.Color2D.from_srgb_rgba8(raw.width, raw.height, raw.rgba.view_of())?
+    let black = rgb(24u8, 18u8, 16u8)
+    let blood = rgb(208u8, 26u8, 18u8)
+
+    let poster = sheet(1000u32, 1400u32)
+    photo(mut poster, dish, 0u32, 700u32, 1000u32, 700u32)
+    write(mut poster, "Weekday lunch", 64.0, 52.0, 42.0, MONO, black)?
+    write(mut poster, "Charred\nButter\nChicken", 60.0, 108.0, 146.0, SERIF, black)?
+
+    let post = sheet(1100u32, 1100u32)
+    photo(mut post, dish, 590u32, 0u32, 510u32, 1100u32)
+    write(mut post, "Weekday lunch", 50.0, 60.0, 34.0, MONO, black)?
+    write(mut post, "Charred\nButter\nChicken", 46.0, 130.0, 116.0, SERIF, black)?
+
+    let page = sheet(1700u32, 1060u32)
+    photo(mut page, dish, 860u32, 78u32, 840u32, 982u32)
+    rect(mut page, 0u32, 0u32, 1700u32, 78u32, rgb(28u8, 24u8, 23u8))
+    write(mut page, "Weekday lunch", 70.0, 22.0, 34.0, MONO, rgb(246u8, 234u8, 208u8))?
+    write(mut page, "Butter\nChicken", 66.0, 318.0, 178.0, SERIF, black)?
+
+    let shot = bloodshot.decode_image_rgba("assets/film/flood.png")?
+    let film = bloodshot.Color2D.from_srgb_rgba8(shot.width, shot.height, shot.rgba.view_of())?
+
+    let note = bloodshot.Color2D.fill(1500u32, 220u32, rgb(26u8, 24u8, 24u8))
+    write(mut note, "make the lunch", 60.0, 64.0, 86.0, MONO, rgb(240u8, 236u8, 226u8))?
+    rect(mut note, 870u32, 44u32, 400u32, 132u32, blood)
+    write(mut note, "$$13.50", 890.0, 64.0, 86.0, MONO, rgb(255u8, 246u8, 228u8))?
+
+    let gate = bloodshot.Color2D.fill(1500u32, 420u32, rgb(212u8, 24u8, 12u8))
+    write(mut gate, "limit reached", 118.0, 84.0, 216.0, ui.FACE_BOLD, rgb(255u8, 246u8, 228u8))?
+
+    let dots = bloodshot.Color2D.fill(128u32, 128u32, rgb(18u8, 17u8, 18u8))
+    dots.draw_disc(bloodshot.pt2(64.0, 64.0), 5.0, rgb(92u8, 88u8, 88u8))
+
+    Prints {
+        apps: [slow_app(0, mut g)?, slow_app(1, mut g)?, slow_app(2, mut g)?]
+        gate: gate.upload_srgb(mut g)?, poster: poster.upload_srgb(mut g)?, post: post.upload_srgb(mut g)?
+        page: page.upload_srgb(mut g)?, film: film.upload_srgb(mut g)?
+        was: tile("$$14.50", 700u32, 220u32, 200.0, SERIF, black, mut g)?
+        now: tile("$$13.50", 700u32, 220u32, 200.0, SERIF, blood, mut g)?
+        smoky: tile("Smoked", 760u32, 190u32, 178.0, SERIF, black, mut g)?
+        charred: tile("Charred", 760u32, 190u32, 178.0, SERIF, black, mut g)?
+        note: note.upload_srgb(mut g)?, dots: dots.upload_srgb(mut g)?
+        names: [name("1A poster", mut g)?, name("2A post", mut g)?, name("3A web page", mut g)?, name("4A film", mut g)?]
+    }
+}
+
+// ---- the film -------------------------------------------------------------
+
+priv const BOARD: f32 = 26.8
+priv const RUN: f32 = 33.5
+priv const LAND: f32 = 35.0
+
+priv struct Rig {
+    block: bloodshot.MeshId
+    floor: bloodshot.MeshId
+    panel: bloodshot.MeshId
+    ball: bloodshot.MeshId
+    pool: bloodshot.DynamicMesh3D
+    app: bloodshot.MeshId
+    gate: bloodshot.MeshId
+    arrow: bloodshot.MeshId
+    icon: bloodshot.MeshId
+    blade: bloodshot.MeshId
+    card: [bloodshot.MeshId; 4]
+    price: bloodshot.MeshId
+    note: bloodshot.MeshId
+    line_a: bloodshot.DynamicMesh3D
+    line_b: bloodshot.DynamicMesh3D
+    line_c: bloodshot.DynamicMesh3D
+    flood: bloodshot.DynamicMesh3D
+    dirs: Vec<bloodshot.V3>
+    prints: Prints
+    /// The width of the address at the end.
+    wide: f32
+    longs: Vec<f32>
+}
+
+/// The three lamps of the first look, moved with the subject.
+priv fn lamps(r: Rig, mut s: bloodshot.Scene3D, at: bloodshot.V3, power: f32) {
+    let up = v(0.0, 1.0, 0.0)
+    s.area_light(r.panel, at.add(v(-6.5, 5.9, 6.5)), at, up, 3.2, 4.6, v(620.0, 560.0, 480.0).mul(power))
+    s.area_light(r.panel, at.add(v(7.5, 2.4, 4.0)), at.add(v(0.5, -0.2, 0.0)), up, 0.7, 6.0, v(170.0, 180.0, 205.0).mul(power))
+    s.area_light(r.panel, at.add(v(0.0, 4.9, -6.5)), at, up, 9.0, 0.9, v(520.0, 90.0, 50.0).mul(power))
+}
+
+/// The height of a block that falls at `speed` and stops on the floor at `at`.
+priv fn landing(at: f32, speed: f32, t: f32) -> f32 { 0.75 + speed * std.f32.max(0.0, at - t) }
+
+/// A flat print on the front of something.
+priv fn stick(r: Rig, mut s: bloodshot.Scene3D, on: bloodshot.Transform3D, x: f32, y: f32, z: f32, w: f32, h: f32, m: bloodshot.Material3D) {
+    s.instance(r.panel, bloodshot.Transform3D.compose(on, bloodshot.Transform3D.at(v(x, y, z))).scaled(w, h, 1.0), m)
+}
+
+/// Drops that leave one point at `born` and fall. `lift` is their first speed.
+priv fn spray(mut c: bloodshot.SphereCloud3D, from: bloodshot.V3, age: f32, count: u64, salt: u64, lift: bloodshot.V3, wide: f32, size: f32, shutter: f32) {
+    if age <= 0.0 { return }
+    for i in 0..count {
+        let a = std.f32.TAU * hash(i, salt)
+        let q = wide * (0.3 + 0.7 * hash(i, salt + 1))
+        let speed = v(std.f32.cos(a) * q, 0.0, std.f32.sin(a) * q).add(lift.mul(0.35 + 0.8 * hash(i, salt + 2)))
+        let p = from.add(speed.mul(age)).add(v(0.0, -4.9 * age * age, 0.0))
+        let big = hash(i, salt + 3)
+        if p.y > 0.02 {
+            c.push_droplet(bloodshot.Droplet {
+                position: p, radius: size * (0.2 + 0.8 * big * big * big)
+                velocity: speed.add(v(0.0, -9.8 * age, 0.0)).mul(shutter), stretch: 1.2
+                axis: .Some(speed.add(v(0.0, -9.8 * age, 0.001)).unit())
+            })
+        }
+    }
+}
+
+// ---- 1. the drop ----------------------------------------------------------
+
+/// The pool: a thin film and one crown that opens and falls back.
+@derive(Copy)
+priv struct Pool { at: f32 }
+
+priv fn Pool.point(q: Pool, u: f32, a: f32, t: f32) -> bloodshot.V3 {
+    let p = std.f32.max(0.0, t - q.at)
+    let ring = 0.2 + 1.05 * (1.0 - std.f32.exp(-2.4 * p))
+    let tall = 1.25 * std.f32.exp(-3.4 * p) * (1.0 - std.f32.exp(-16.0 * p))
+    let teeth = 0.72 + 0.28 * std.f32.sin(a * 17.0 + 0.8 * std.f32.sin(a * 5.0))
+    let far = u * 2.0
+    let d = (far - ring) / (0.055 + 0.09 * p)
+    let edge = ring + 0.12 + 0.07 * std.f32.sin(a * 6.0 + 1.0) + 0.04 * std.f32.sin(a * 13.0)
+    let film = 0.034 * smooth(edge + 0.02, edge - 0.09, far) * smooth(0.0, 0.05, p)
+    let waves = 0.02 * std.f32.exp(-1.2 * p) * std.f32.sin(far * 26.0 - p * 22.0) * smooth(edge, edge - 0.3, far) * smooth(0.0, 0.1, p)
+    let lean = far + 0.4 * tall * teeth * std.f32.exp(-d * d)
+    v(lean * std.f32.cos(a), film + waves + tall * teeth * std.f32.exp(-d * d) - 0.012, lean * std.f32.sin(a))
+}
+
+impl bloodshot.PatchSource for Pool {
+    fn sample_vertex(q: Pool, index: u64, t_ns: u64) -> bloodshot.PatchVertex {
+        let t = bloodshot.secs(t_ns)
+        let a = std.f32.TAU * (index % (LON + 1)).to_f32() / LON.to_f32()
+        let u = 0.002 + 0.998 * (index / (LON + 1)).to_f32() / LAT.to_f32()
+        let h: f32 = 0.002
+        let point = q.point(u, a, t)
+        let n = q.point(u, a + h, t).sub(point).cross(q.point(u + h, a, t).sub(point))
+        let face = if n.y < 0.0 { n.mul(-1.0) } else { n }
+        let ok = face.length() > 0.0000000001
+        bloodshot.PatchVertex { point, normal: if ok { face.mul(1.0 / face.length()) } else { v(0.0, 1.0, 0.0) } }
+    }
+}
+
+priv const HIT: f32 = 1.0
+priv fn drop_pose(t: f32) -> bloodshot.Transform3D {
+    let wob = 0.09 * std.f32.sin(t * 19.0)
+    let side = 0.24 * (1.0 - wob)
+    bloodshot.Transform3D.at(v(0.0, 0.2 + 3.7 * (1.0 - t * t), 1.5)).scaled(side, 0.24 * (1.0 + 2.0 * wob + 0.25 * t), side)
+}
+/// The path of one letter dot: out of the crown, then to its place.
+priv fn dot_path(i: u64, home: bloodshot.V3, t: f32) -> bloodshot.V3 {
+    let age = t - HIT
+    let a = std.f32.TAU * hash(i, 31)
+    let fly = v(std.f32.cos(a) * 1.3 * age, 3.6 * (0.7 + 0.5 * hash(i, 32)) * age - 2.6 * age * age, 1.5 + std.f32.sin(a) * 1.3 * age)
+    fly.lerp(home, smooth(1.35 + 0.3 * hash(i, 33), 1.9 + 0.1 * hash(i, 33), t))
+}
+
+priv fn drop_shot(r: Rig, t: f32, sample: bloodshot.Sample, shut: f32, mut s: bloodshot.Scene3D) {
+    s.instance(r.floor, bloodshot.Transform3D {}, floor())
+    if t < HIT {
+        s.moving_instance(r.ball, drop_pose(t), drop_pose(t + shut), red())
+    } else {
+        let here = bloodshot.Transform3D.at(v(0.0, 0.0, 1.5))
+        s.dynamic_shutter_instance(r.pool, Pool { at: HIT }, bloodshot.DynamicShutterSpec {
+            open_ns: sample.t_ns, close_ns: sample.t_ns + (shut * 1000000000.0).to_u64(), open_transform: here, close_transform: here
+        }, red())
+    }
+    // Some drops fly up and become the letters v1.
+    let dots = label(1)
+    let c = bloodshot.SphereCloud3D {}
+    if t > HIT {
+        for i in 0..dots.len() {
+            let home = dots[i].add(v(0.0, 0.75, 0.0))
+            let p = dot_path(i, home, t)
+            c.push_droplet(bloodshot.Droplet { position: p, radius: 0.035 + 0.026 * smooth(1.5, 1.95, t), velocity: dot_path(i, home, t + shut).sub(p) })
+        }
+        spray(mut c, v(0.0, 0.1, 1.5), t - HIT, 420, 40, v(0.0, 4.2, 0.0), 2.1, 0.04, shut)
+    }
+    if c.data.len() > 0 { s.sphere_cloud(c, bloodshot.Transform3D {}, red()) }
+    // The block lands behind the letters, then the field of other products lands.
+    if t > 1.78 {
+        s.moving_instance(r.block, bloodshot.Transform3D.at(v(0.0, landing(2.05, 26.0, t), 0.0)), bloodshot.Transform3D.at(v(0.0, landing(2.05, 26.0, t + shut), 0.0)), cream())
+    }
+    let more: Vec<bloodshot.V3> = []
+    for j in 0..6u64 {
+        for i in 0..9u64 {
+            let x = (i.to_f32() - 4.0) * 3.3 + (if j % 2 == 0 { 0.0 } else { 1.65 })
+            let z = -3.0 * (j.to_f32() + 1.0)
+            let land = 2.12 + 0.045 * (j.to_f32() * 1.6 + (i.to_f32() - 4.0).abs()) + 0.05 * hash(j * 9 + i, 51)
+            if landing(land, 34.0, t) < 9.0 {
+                s.moving_instance(r.block, bloodshot.Transform3D.at(v(x, landing(land, 34.0, t), z)), bloodshot.Transform3D.at(v(x, landing(land, 34.0, t + shut), z)), cream())
+                if t > land { for d in dots { more.push(d.add(v(x, 0.75, z))) } }
+            }
+        }
+    }
+    if more.len() > 0 { s.sphere_cloud(beads(more.view_of(), 0.061), bloodshot.Transform3D {}, ink(bloodshot.V3.srgb(214u8, 24u8, 14u8))) }
+    lamps(r, mut s, v(0.0, 1.8, 0.0), 1.0 + 0.9 * smooth(2.0, 2.8, t))
+}
+
+// ---- 2. the slow apps -----------------------------------------------------
+
+priv fn cursor_at(t: f32) -> bloodshot.V3 {
+    let stop = v(4.55, 1.15, 1.0)
+    if t < 6.45 { return v(3.2, 0.35, 4.6).lerp(stop, smooth(5.6, 6.9, t) * 1.52) }
+    let age = t - 6.45
+    stop.add(v(2.6 * (1.0 - std.f32.exp(-2.6 * age)), 2.0 * age - 2.2 * age * age, 1.4 * (1.0 - std.f32.exp(-2.4 * age))))
+}
+
+priv fn hit_pose(t: f32) -> bloodshot.Transform3D {
+    bloodshot.Transform3D.at(cursor_at(t)).rotated_about(v(0.4, 0.3, 1.0), std.f32.max(0.0, t - 6.45) * 7.0).scaled(0.55, 0.55, 0.55)
+}
+
+priv fn slow_shot(r: Rig, t: f32, shut: f32, mut s: bloodshot.Scene3D) {
+    s.instance(r.floor, bloodshot.Transform3D {}, floor())
+    for i in 0..3u64 {
+        let on = bloodshot.Transform3D.at(v(-5.0 + 5.0 * i.to_f32(), 1.35, 0.0)).yaw(0.12 - 0.12 * i.to_f32())
+        s.instance(r.app, on, dark())
+        stick(r, mut s, on, 0.0, 0.0, 0.066, 3.2, 2.0, paper(r.prints.apps[i], 0.75))
+    }
+    // The wait ring turns slowly in front of the first app.
+    let ring = bloodshot.SphereCloud3D {}
+    for i in 0..10u64 {
+        let a = std.f32.TAU * (i.to_f32() / 10.0) - t * 1.3
+        ring.push(v(-4.68 + 0.32 * std.f32.cos(a), 1.62 + 0.32 * std.f32.sin(a), 0.2), 0.024 + 0.0045 * i.to_f32())
+    }
+    s.sphere_cloud(ring, bloodshot.Transform3D {}, ink(v(0.8, 0.78, 0.74)))
+    // The red gate drops before the cursor gets there.
+    if t > 5.85 {
+        let tilt = -0.16 * knock(t, 6.45, 1.0) * std.f32.cos((t - 6.45) * 24.0)
+        let open = bloodshot.Transform3D.at(v(4.9, 0.4 + landing(6.1, 22.0, t), 0.8)).pitch(tilt)
+        s.moving_instance(r.gate, open, bloodshot.Transform3D.at(v(4.9, 0.4 + landing(6.1, 22.0, t + shut), 0.8)).pitch(tilt), red())
+        if t > 6.0 { stick(r, mut s, open, 0.0, 0.0, 0.102, 2.9, 0.81, paper(r.prints.gate, 0.35)) }
+    }
+    if t > 5.5 {
+        s.moving_instance(r.arrow, hit_pose(t), hit_pose(t + shut), cream())
+    }
+    let c = bloodshot.SphereCloud3D {}
+    spray(mut c, v(4.55, 1.15, 1.02), t - 6.45, 620, 60, v(0.0, 2.4, 1.3), 2.6, 0.05, shut)
+    if c.data.len() > 0 { s.sphere_cloud(c, bloodshot.Transform3D {}, red()) }
+    let x = if t < 4.2 { -5.0 } else if t < 5.5 { 0.0 } else { 5.0 }
+    lamps(r, mut s, v(x, 1.6, 0.0), 0.62)
+}
+
+// ---- 3 to 5. the towers, the line, the flood ------------------------------
+
+priv fn fall_time(i: u64) -> f32 { [0.0f32, 8.7, 10.0, 11.3][i] }
+
+priv fn tower(r: Rig, mut s: bloodshot.Scene3D, x: f32, count: u64, t: f32, shut: f32) {
+    for i in 0..count {
+        let base = 1.52 * i.to_f32()
+        if landing(fall_time(i), 26.0, t) < 14.0 {
+            let at = bloodshot.Transform3D.at(v(x, base + landing(fall_time(i), 26.0, t), 0.0))
+            s.moving_instance(r.block, at, bloodshot.Transform3D.at(v(x, base + landing(fall_time(i), 26.0, t + shut), 0.0)), if count == 1 { dark() } else { cream() })
+            // The newest version is red. The older ones turn black.
+            let next = if i + 1 < 4 { fall_time(i + 1) } else { 99.0 }
+            let old = smooth(next, next + 0.12, t)
+            let mark = if count == 1 { v(0.86, 0.78, 0.62) } else { bloodshot.V3.srgb(214u8, 24u8, 14u8).lerp(v(0.018, 0.017, 0.016), old) }
+            s.sphere_cloud(beads(label(1 + i).view_of(), 0.061), at, ink(mark))
+        }
+    }
+}
+
+priv fn drops(r: Rig, t: f32, shutter: f32, eye: bloodshot.V3) -> bloodshot.SphereCloud3D {
+    let c = bloodshot.SphereCloud3D {}
+    if t < SNAP {
+        for i in 0..70u64 {
+            let born = 0.0 + 6.0 * hash(i, 1)
+            let age = t - born
+            if age > 0.0 {
+                let p = spine(0.12 + 0.76 * hash(i, 2), born)
+                let y = p.y - 0.1 - 4.9 * age * age
+                if y > 0.03 {
+                    c.push_droplet(bloodshot.Droplet {
+                        position: v(p.x, y, p.z), radius: 0.018 + 0.028 * hash(i, 3)
+                        velocity: v(0.0, -9.8 * age * shutter, 0.0), stretch: 1.25, axis: .Some(v(0.0, 1.0, 0.0))
+                    })
+                }
+            }
+        }
+        return c
+    }
+    burst(r, mut c, t - SNAP, middle(t), eye, shutter)
+    c
+}
+
+/// The spray around the flood. A negative shutter runs it backward.
+priv fn burst(r: Rig, mut c: bloodshot.SphereCloud3D, p: f32, m: bloodshot.V3, eye: bloodshot.V3, shutter: f32) {
+    let far = slow(p) + 0.9 * fill(p)
+    let speed = (slow(p + 0.01) + 0.9 * fill(p + 0.01) - far) * 100.0
+    for i in 0..1500u64 {
+        let near = r.dirs[(hash(i, 11) * r.dirs.len().to_f32()).to_u64() % r.dirs.len()]
+        let d = near.add(v(hash(i, 12) - 0.5, hash(i, 13) - 0.5, hash(i, 14) - 0.5).mul(0.55)).unit()
+        let k = 0.35 + 1.9 * hash(i, 15) * hash(i, 16)
+        let at = m.add(d.mul(far * k)).add(v(0.0, -0.22 * p * p, 0.0))
+        if at.sub(eye).length() > 0.5 && p < 1.75 {
+            let size = hash(i, 17)
+            c.push_droplet(bloodshot.Droplet {
+                position: at, radius: 0.004 + 0.034 * size * size * size * size
+                velocity: d.mul(speed * k * shutter), stretch: 1.0 + 0.7 * hash(i, 18), axis: .Some(d)
+            })
+        }
+    }
+}
+
+priv fn tower_shot(r: Rig, t: f32, sample: bloodshot.Sample, shut: f32, open: bloodshot.Camera3D, mut s: bloodshot.Scene3D) {
+    let local = t - TOWERS
+    let close_ns = sample.t_ns + (shut * 1000000000.0).to_u64()
+    s.instance(r.floor, bloodshot.Transform3D {}, floor())
+    let g = gap(local)
+    tower(r, mut s, -g, 4, t, shut)
+    tower(r, mut s, g, 1, t, shut)
+    let times = bloodshot.DynamicShutterSpec { open_ns: sample.t_ns, close_ns: close_ns }
+    let grow = smooth(12.1, 13.3, t)
+    if grow > 0.01 && grow < 1.0 { s.dynamic_shutter_instance(r.line_a, Line { side: 0, grow: grow }, times, red()) }
+    if grow >= 1.0 {
+        s.dynamic_shutter_instance(r.line_a, Line { side: 0, grow: 1.0 }, times, red())
+        s.dynamic_shutter_instance(r.line_b, Line { side: 1, grow: 1.0 }, times, red())
+    }
+    if local >= SNAP {
+        let m = bloodshot.Transform3D.at(middle(local))
+        let lens = open.eye.sub(middle(local)).length() - 0.3
+        s.dynamic_shutter_instance(r.flood, Flood { dirs: r.dirs.clone(), lens, back: false }, bloodshot.DynamicShutterSpec {
+            open_ns: sample.t_ns, close_ns: close_ns, open_transform: m, close_transform: m
+        }, red())
+    }
+    let wet = if local > 0.0 { drops(r, local, shut, open.eye) } else { bloodshot.SphereCloud3D {} }
+    // Red bursts out of each joint when a block lands.
+    for i in 1..4u64 {
+        let age = t - fall_time(i)
+        if age > 0.0 && age < 1.6 {
+            for e in 0..6u64 {
+                let side = (e.to_f32() - 2.5) * 0.42
+                spray(mut wet, v(-g + side, 1.52 * i.to_f32(), 0.82), age, 150, 70 + 10 * i + 5 * e, v(0.0, 2.6, 2.0), 2.3, 0.055, shut)
+            }
+        }
+    }
+    if wet.data.len() > 0 { s.sphere_cloud(wet, bloodshot.Transform3D {}, red()) }
+    lamps(r, mut s, v(0.0, 2.6, 0.0), 1.0)
+}
+
+// ---- 6. the icon ----------------------------------------------------------
+
+priv fn icon(r: Rig, mut s: bloodshot.Scene3D, at: bloodshot.Transform3D, born: f32, t: f32) {
+    s.instance(r.icon, at, bloodshot.Material3D { albedo: bloodshot.V3.srgb(220u8, 24u8, 40u8), roughness: 0.2, clearcoat: 1.0, coat_roughness: 0.06 })
+    let c = bloodshot.SphereCloud3D {}
+    for i in 0..(LOGO.len() / 2) {
+        let x = (LOGO[i * 2] - 50.0) / 100.0 * 1.68
+        let y = (43.0 - LOGO[i * 2 + 1]) / 100.0 * 1.68
+        // The dots arrive from the top to the bottom.
+        let on = smooth(0.0, 0.14, t - born - 0.5 * (0.72 - y) / 1.44)
+        if on > 0.0 { c.push(v(x, y, 0.19 + 0.5 * (1.0 - on)), 0.0383 * on) }
+    }
+    if c.data.len() > 0 { s.sphere_cloud(c, at, ink(v(0.9, 0.89, 0.87))) }
+}
+
+/// How far the finger of the cursor pushes the icon.
+priv fn press(t: f32) -> f32 { 0.32 * smooth(26.0, 26.07, t) * (1.0 - smooth(26.12, 26.4, t)) }
+priv fn press_pose(t: f32) -> bloodshot.Transform3D {
+    let away = smooth(26.12, 26.5, t)
+    let at = v(3.2, 0.6, 2.6).lerp(v(0.42, 2.3, 0.24), smooth(25.0, 26.0, t))
+    bloodshot.Transform3D.at(at.add(v(2.2 * away, -1.6 * away, 0.4 * away - press(t)))).scaled(0.62, 0.62, 0.62)
+}
+
+priv fn icon_shot(r: Rig, t: f32, sample: bloodshot.Sample, shut: f32, open: bloodshot.Camera3D, mut s: bloodshot.Scene3D) {
+    s.instance(r.floor, bloodshot.Transform3D {}, floor())
+    let m = v(0.0, 2.6, 0.0)
+    if t < ICON_AT {
+        let here = bloodshot.Transform3D.at(m)
+        let f = Flood { dirs: r.dirs.clone(), lens: open.eye.sub(m).length() - 0.3, back: true }
+        let p = f.age(t)
+        s.dynamic_shutter_instance(r.flood, f, bloodshot.DynamicShutterSpec {
+            open_ns: sample.t_ns, close_ns: sample.t_ns + (shut * 1000000000.0).to_u64(), open_transform: here, close_transform: here
+        }, red())
+        let c = bloodshot.SphereCloud3D {}
+        burst(r, mut c, p, m, open.eye, -1.7 * shut)
+        if c.data.len() > 0 { s.sphere_cloud(c, bloodshot.Transform3D {}, red()) }
+    }
+    if t > ICON_AT - 0.22 {
+        let u = ui.clamp01((t - ICON_AT + 0.22) / 0.5)
+        let grow = 1.0 - std.f32.exp(-7.0 * u) * std.f32.cos(u * 11.0) * (1.0 - u)
+        let push = press(t)
+        let at = bloodshot.Transform3D.at(m.add(v(0.0, 0.0, -push))).yaw(0.5 * std.f32.exp(-5.0 * u) * (1.0 - u)).scaled(grow, grow, grow)
+        icon(r, mut s, at, ICON_AT + 0.1, t)
+    }
+    if t > 25.0 {
+        // The same cursor comes back. This time nothing stops it.
+        s.moving_instance(r.arrow, press_pose(t), press_pose(t + shut), cream())
+    }
+    lamps(r, mut s, m, 1.7 + 0.8 * knock(t, 26.0, 1.0))
+}
+
+// ---- 7 to 9. the board ----------------------------------------------------
+
+/// Red ink that runs from the note to one price.
+@derive(Copy)
+priv struct Vein { from: bloodshot.V3, bend: bloodshot.V3, to: bloodshot.V3 }
+
+priv fn Vein.at(q: Vein, s: f32) -> bloodshot.V3 {
+    let a = q.from.lerp(q.bend, s)
+    a.lerp(q.bend.lerp(q.to, s), s)
+}
+priv fn Vein.ring(q: Vein, u: f32, t: f32) -> (bloodshot.V3, f32) {
+    let head = smooth(RUN, LAND, t)
+    // After the ink arrives, the tail follows into the price.
+    let tail = smooth(LAND + 0.05, LAND + 0.9, t)
+    let s = tail + (head - tail) * u
+    let long = std.f32.max(0.001, head - tail)
+    let end = std.f32.min(1.0, std.f32.min(u, 1.0 - u) * long * 22.0)
+    let bead = 1.0 + 0.3 * std.f32.sin(s * 44.0 - t * 9.0) * std.f32.sin(s * 17.0 + t * 4.0)
+    let bulb = 0.05 * smooth(0.86, 0.97, u) * (1.0 - tail)
+    let round = std.f32.sqrt(std.f32.max(0.0004, 1.0 - (1.0 - end) * (1.0 - end)))
+    (q.at(s), (0.05 * bead + bulb) * round)
+}
+impl bloodshot.PatchSource for Vein {
+    fn sample_vertex(q: Vein, index: u64, t_ns: u64) -> bloodshot.PatchVertex {
+        let t = bloodshot.secs(t_ns)
+        let u = (index / (SIDES + 1)).to_f32() / RINGS.to_f32()
+        let a = std.f32.TAU * (index % (SIDES + 1)).to_f32() / SIDES.to_f32()
+        let (p, r) = q.ring(u, t)
+        let h: f32 = 0.002
+        let (p0, r0) = q.ring(std.f32.max(0.0, u - h), t)
+        let (p1, r1) = q.ring(std.f32.min(1.0, u + h), t)
+        let run = p1.sub(p0)
+        let along = if run.length() > 0.0000001 { run.unit() } else { v(0.0, 1.0, 0.0) }
+        let side = along.cross(v(0.0, 0.0, 1.0)).unit()
+        let up = side.cross(along)
+        let out = side.mul(std.f32.cos(a)).add(up.mul(std.f32.sin(a)))
+        let slope = (r1 - r0) / std.f32.max(0.0001, run.length())
+        bloodshot.PatchVertex { point: p.add(out.mul(r)), normal: out.sub(along.mul(slope)).unit() }
+    }
+}
+
+/// A tile that turns over once and shows its back.
+priv fn turn(r: Rig, mut s: bloodshot.Scene3D, x: f32, y: f32, w: f32, h: f32, at: f32, t: f32, front: bloodshot.Map3D, back: bloodshot.Map3D, shade: f32) {
+    let a = std.f32.PI * smooth(at, at + 0.42, t)
+    let lift = std.f32.sin(a)
+    let on = bloodshot.Transform3D.at(v(x, y, 0.1 + 0.55 * h * lift)).pitch(a)
+    s.instance(r.price, on.scaled(w, h, 1.0), bloodshot.Material3D { albedo: bloodshot.V3.srgb(PAPER[0], PAPER[1], PAPER[2]).mul(shade), roughness: 0.45 })
+    stick(r, mut s, on, 0.0, 0.0, 0.0075, w, h, paper(front, 0.3 * shade, shade))
+    stick(r, mut s, on.pitch(std.f32.PI), 0.0, 0.0, 0.0075, w, h, paper(back, 0.3 * shade, shade))
+}
+
+priv fn spot(i: u64) -> bloodshot.V3 {
+    // x, y and width of each price tile.
+    [v(-3.96, 0.46, 1.0), v(-1.55, 0.36, 0.9), v(1.33, 0.32, 1.15)][i]
+}
+
+priv fn board_shot(r: Rig, t: f32, sample: bloodshot.Sample, shut: f32, mut s: bloodshot.Scene3D) {
+    let dim = 1.0 - smooth(39.3, 39.85, t)
+    let glow = 0.3 * dim
+    s.instance(r.panel, bloodshot.Transform3D.at(v(0.0, 0.0, 0.0)).scaled(80.0, 80.0, 1.0), bloodshot.Material3D {
+        albedo: v(dim, dim, dim), albedo_map: r.prints.dots, uv_scale: 200.0, roughness: 0.5
+    })
+    // The cards: center and size.
+    let spots: [bloodshot.V3; 4] = [v(-3.6, 1.4, 0.0), v(-1.0, 1.1, 0.0), v(2.3, 1.06, 0.0), v(2.3, 3.62, 0.0)]
+    let sizes: [bloodshot.V3; 4] = [v(2.0, 2.8, 0.0), v(2.2, 2.2, 0.0), v(3.4, 2.12, 0.0), v(3.4, 1.9125, 0.0)]
+    let maps: [bloodshot.Map3D; 4] = [r.prints.poster, r.prints.post, r.prints.page, r.prints.film]
+    for i in 0..4u64 {
+        if dim <= 0.0 { continue }
+        let on = bloodshot.Transform3D.at(spots[i].add(v(0.0, 0.0, 0.045)))
+        s.instance(r.card[i], on, bloodshot.Material3D { albedo: cream().albedo.mul(dim), roughness: 0.42, clearcoat: 0.25 * dim })
+        stick(r, mut s, on, 0.0, 0.0, 0.0365, sizes[i].x, sizes[i].y, paper(maps[i], glow, dim))
+        stick(r, mut s, bloodshot.Transform3D.at(spots[i]), -sizes[i].x * 0.5 + 0.7, sizes[i].y * 0.5 + 0.17, 0.002, 1.4, 0.18, bloodshot.Material3D { albedo: v(dim, dim, dim), albedo_map: r.prints.names[i], roughness: 0.5 })
+    }
+    // One word changes on the web page.
+    if dim > 0.0 { turn(r, mut s, 1.492, 1.662, 1.52, 0.38, 29.1, t, r.prints.smoky, r.prints.charred, dim) }
+    // The new price: one note, three veins, three prices at the same moment.
+    let say = bloodshot.Transform3D.at(v(-0.6, -1.15, 0.05))
+    if dim > 0.0 {
+        s.instance(r.note, say, dark())
+        stick(r, mut s, say, 0.0, 0.0, 0.0365, 3.0, 0.44, paper(r.prints.note, 0.5 * dim, dim))
+    }
+    for i in 0..3u64 {
+        let p = spot(i)
+        if dim <= 0.0 { continue }
+        turn(r, mut s, p.x, p.y, p.z, p.z * 0.3143, LAND, t, r.prints.was, r.prints.now, dim)
+    }
+    if t > RUN + 0.05 && t < LAND + 0.86 {
+        let times = bloodshot.DynamicShutterSpec { open_ns: sample.t_ns, close_ns: sample.t_ns + (shut * 1000000000.0).to_u64() }
+        let from = v(0.45, -1.0, 0.16)
+        let a = spot(0)
+        let b = spot(1)
+        let c = spot(2)
+        s.dynamic_shutter_instance(r.line_a, Vein { from, bend: v(-3.7, -1.2, 1.1), to: v(a.x, a.y, 0.14) }, times, red())
+        s.dynamic_shutter_instance(r.line_b, Vein { from, bend: v(-1.3, -0.9, 1.3), to: v(b.x, b.y, 0.14) }, times, red())
+        s.dynamic_shutter_instance(r.line_c, Vein { from, bend: v(1.9, -1.2, 1.1), to: v(c.x, c.y, 0.14) }, times, red())
+    }
+    let wet = bloodshot.SphereCloud3D {}
+    for i in 0..3u64 {
+        let age = t - LAND
+        let p = spot(i)
+        if age > 0.0 && age < 1.5 { splat(mut wet, v(p.x, p.y, 0.16), age, 150, 200 + 10 * i, shut) }
+    }
+    if t > 29.1 && t < 30.4 { splat(mut wet, v(1.44, 1.63, 0.16), t - 29.1, 110, 260, shut) }
+    if wet.data.len() > 0 { s.sphere_cloud(wet, bloodshot.Transform3D {}, red()) }
+    // The shutter opens in front of the board.
+    let hole = 4.4 * smooth(26.85, 27.85, t)
+    if t < 27.75 {
+        for i in 0..9u64 {
+            let a = std.f32.TAU * i.to_f32() / 9.0 + 0.9 * smooth(26.8, 27.85, t)
+            let c = std.f32.cos(a)
+            let q = std.f32.sin(a)
+            let far = hole + 4.0
+            s.instance(r.blade, bloodshot.Transform3D.at(v(2.3 + c * far - q * 1.6, 1.1 + q * far + c * 1.6, 5.4 + 0.03 * i.to_f32())).rotated_about(v(0.0, 0.0, 1.0), a).yaw(0.012), red())
+        }
+    }
+    // The end: the red icon in front of the board.
+    if t > 39.7 {
+        let u = ui.clamp01((t - 39.7) / 0.7)
+        let grow = 1.0 - std.f32.exp(-6.0 * u) * std.f32.cos(u * 9.0) * (1.0 - u)
+        icon(r, mut s, bloodshot.Transform3D.at(v(0.0, 2.35, 3.0)).yaw(0.22 * (1.0 - smooth(39.7, 42.0, t)) - 0.05).scaled(0.95 * grow, 0.95 * grow, 0.95 * grow), 39.95, t)
+    }
+    let up = v(0.0, 1.0, 0.0)
+    s.area_light(r.panel, v(-6.0, 6.5, 6.0), v(0.0, 1.0, 0.0), up, 3.2, 4.6, v(520.0, 480.0, 420.0).mul(dim))
+    s.area_light(r.panel, v(7.5, 2.5, 4.5), v(0.5, 1.0, 0.0), up, 0.7, 6.0, v(80.0, 85.0, 97.0).mul(dim))
+    if t < 28.0 { s.area_light(r.panel, v(-2.0, 6.0, 11.0), v(2.3, 1.1, 5.4), up, 4.0, 3.0, v(520.0, 480.0, 420.0)) }
+    if t > 39.6 { s.area_light(r.panel, v(-3.5, 6.0, 8.5), v(0.0, 2.3, 3.0), up, 2.2, 3.0, v(560.0, 520.0, 460.0).mul(smooth(39.75, 40.0, t))) }
+}
+
+/// Drops that leave the board toward the camera and fall down in front of it.
+priv fn splat(mut c: bloodshot.SphereCloud3D, from: bloodshot.V3, age: f32, count: u64, salt: u64, shutter: f32) {
+    for i in 0..count {
+        let a = std.f32.TAU * hash(i, salt)
+        let q = 0.5 + 1.9 * hash(i, salt + 1)
+        let speed = v(std.f32.cos(a) * q, std.f32.sin(a) * q + 0.7, 0.3 + 2.1 * hash(i, salt + 2))
+        let big = hash(i, salt + 3)
+        let now = speed.add(v(0.0, -9.8 * age, 0.0))
+        c.push_droplet(bloodshot.Droplet {
+            position: from.add(speed.mul(age)).add(v(0.0, -4.9 * age * age, 0.0)), radius: 0.006 + 0.034 * big * big * big
+            velocity: now.mul(shutter), stretch: 1.25, axis: .Some(now.unit())
+        })
+    }
+}
+
+// ---- picture and words ----------------------------------------------------
+
+/// The light of the whole picture. It is off in the silence and at each hard cut.
+priv fn light_at(t: f32) -> f32 {
+    if t < 23.0 { return smooth(0.0, 0.25, t) * (1.0 - smooth(21.72, 22.2, t)) }
+    smooth(23.0, 23.12, t)
+}
+
+impl bloodshot.Painter for Rig {
+    fn draw(r: Rig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        let t = bloodshot.secs(sample.t_ns)
+        view.stack("film", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut view =>
+            let light = light_at(t)
+            if light > 0.0 {
+                let open = camera(t)
+                let shut = stage.shutter_s
+                // The shutter never crosses a cut.
+                let next = t + shut
+                for cut in [3.0f32, 8.0, 23.0, BOARD] { if t < cut && next >= cut { next = t } }
+                stage.scene3d.begin_shutter(open, camera(next), bloodshot.Trace3D {
+                    spp: 40u32, bounces: 4u32, denoise_passes: 3u32, coverage_filter: 0.62
+                    environment: v(0.004, 0.0036, 0.004), exposure: 1.18 * light * light
+                })
+                if t < 3.0 { drop_shot(r, t, sample, shut, mut stage.scene3d) }
+                else if t < 8.0 { slow_shot(r, t, shut, mut stage.scene3d) }
+                else if t < 23.0 { tower_shot(r, t, sample, shut, open, mut stage.scene3d) }
+                else if t < BOARD { icon_shot(r, t, sample, shut, open, mut stage.scene3d) }
+                else { board_shot(r, t, sample, shut, mut stage.scene3d) }
+            }
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.08, bloom_threshold: 1.4, bloom_intensity: 0.05, bloom_radius_px: 22.0
+                vignette: 0.26, grain: 0.012, ca_px: 0.6, star_intensity: 0.0
+            })
+            for i in 0..LINES.len() {
+                let q = LINES[i]
+                let on = smooth(q.from, q.from + 0.2, t) * (1.0 - smooth(q.to - 0.2, q.to, t))
+                if on > 0.0 { say(mut view, mut stage, "say$i", q, r.wide, r.longs[i], on, smooth(q.from - 0.1, q.from + 0.16, t)) }
+            }
+        }
+    }
+}
+
+priv struct Words { from: f32, to: f32, x: f32, y: f32, size: f32, tape: bool = false, words: str }
+
+/// Every line of the film. `x` is the left edge in a frame of 960 by 540.
+priv const LINES: [Words; 13] = [
+    Words { from: 1.95, to: 3.0, x: 56.0, y: 440.0, size: 46.0, words: "I build a lot of products." }
+    Words { from: 3.25, to: 5.4, x: 56.0, y: 440.0, size: 46.0, words: "one small change took too long." }
+    Words { from: 6.2, to: 7.95, x: 56.0, y: 440.0, size: 46.0, words: "my agent kept hitting limits." }
+    Words { from: 8.75, to: 9.9, x: 56.0, y: 440.0, size: 46.0, words: "so I made v2." }
+    Words { from: 10.05, to: 11.2, x: 56.0, y: 440.0, size: 46.0, words: "then v3." }
+    Words { from: 11.35, to: 12.9, x: 56.0, y: 440.0, size: 46.0, words: "then v4." }
+    Words { from: 14.3, to: 15.95, x: 512.0, y: 112.0, size: 46.0, words: "the design said v4." }
+    Words { from: 16.95, to: 18.5, x: 56.0, y: 440.0, size: 46.0, words: "the app still said v1." }
+    Words { from: 24.6, to: 26.15, x: 56.0, y: 440.0, size: 46.0, words: "so I made BloodVibe." }
+    Words { from: 28.3, to: 31.9, x: 56.0, y: 440.0, size: 40.0, tape: true, words: "the web page you design is the real page." }
+    Words { from: 32.4, to: 34.4, x: 56.0, y: 440.0, size: 46.0, words: "say a new price once." }
+    Words { from: 35.1, to: 38.2, x: 56.0, y: 440.0, size: 46.0, tape: true, words: "they all change together." }
+    Words { from: 40.2, to: 43.0, x: 0.0, y: 372.0, size: 66.0, words: "bloodvibe.com" }
+]
+
+priv fn say(mut view: ui.View<bloodshot.PreviewMsg>, mut stage: bloodshot.Stage, key: str, q: Words, wide: f32, long: f32, on: f32, rise: f32) {
+    if q.tape {
+        // Red tape behind the words, where the picture is bright.
+        let w = (long + 32.0) * rise
+        let y = q.y
+        stage.fill_polygon([ui.canvas.Pt { x: q.x - 16.0, y: y - 2.0 }, ui.canvas.Pt { x: q.x - 16.0 + w, y: y - 5.0 },
+            ui.canvas.Pt { x: q.x - 14.0 + w, y: y + 59.0 }, ui.canvas.Pt { x: q.x - 18.0, y: y + 61.0 }], ui.Color.srgb(208u8, 26u8, 18u8, 1.0), on)
+    }
+    // An `x` of zero centers the line.
+    let x = if q.x > 0.0 { q.x } else { 480.0 - 0.5 * wide }
+    bloodshot.draw_text(mut view, mut stage, key, q.words, bloodshot.TextSpec {
+        x: x, y: q.y, size_pt: q.size, face: ui.FACE_SEMIBOLD, ink: ui.Color.srgb(255u8, 246u8, 228u8, on)
+    })
+}
+
+// ---- sound ----------------------------------------------------------------
+
+/// Every sound has a cause in the picture. Two seconds of silence sit behind the flood.
+priv fn sound() -> audio.Buffer {
+    let k = audio.sfx.Track.new(bloodshot.ms(LENGTH_MS), 48000u32)
+    // 1. The drop.
+    k.sweep(bloodshot.ms(150), 850.0, 1400.0, 260.0, 1.2, 0.0, 0.0, 0.12)
+    splash(mut k, 1000, 0.8)
+    k.sweep(bloodshot.ms(1400), 550.0, 300.0, 1500.0, 1.0, -0.5, 0.2, 0.14)
+    slam(mut k, 2050, 0.75)
+    for i in 0..14u64 { k.sub_lock(bloodshot.ms(2130 + i * 48), 90.0 - 2.0 * i.to_f64(), 44.0, 110.0, 0.3 - 0.012 * i.to_f64()) }
+    // A low hum holds the first half together.
+    for i in 0..4u64 { k.glide_tone(bloodshot.ms(2700 + i * 2700), 3600.0, 55.0, 52.0 - i.to_f64(), -0.3, 0.3, 0.075); k.glide_tone(bloodshot.ms(2700 + i * 2700), 3600.0, 82.6, 78.0 - 1.5 * i.to_f64(), 0.3, -0.3, 0.04) }
+    // 2. The slow apps.
+    for i in 0..5u64 { k.tap(bloodshot.ms(3120 + i * 215), 880.0, 0.9, 50.0, 0.3, -0.2, 0.09) }
+    k.whoosh(bloodshot.ms(4030), 420.0, 260.0, 1900.0, -0.8, 0.5, .Hero)
+    for i in 0..4u64 { k.tap(bloodshot.ms(4480 + i * 215), 740.0, 0.9, 50.0, 0.3, 0.1, 0.09) }
+    k.whoosh(bloodshot.ms(5330), 420.0, 260.0, 1900.0, -0.8, 0.6, .Hero)
+    slam(mut k, 6100, 0.6)
+    k.whoosh(bloodshot.ms(5900), 520.0, 500.0, 2600.0, -0.4, 0.1, .Accent)
+    k.strike(bloodshot.ms(6450), .Glass, 620.0, 420.0, 1.0, 0.1, 0.55)
+    splash(mut k, 6450, 0.5)
+    // 3. v2, v3, v4.
+    for i in 0..3u64 {
+        let at = 8700 + i * 1300
+        k.sweep(bloodshot.ms(at - 330), 330.0, 2400.0, 300.0, 1.0, 0.0, 0.0, 0.2)
+        slam(mut k, at, 0.85 + 0.12 * i.to_f64())
+        splash(mut k, at, 0.4 + 0.1 * i.to_f64())
+    }
+    k.friction(bloodshot.ms(12100), 1150.0, 90.0, 380.0, -0.6, 0.6, 0.2)
+    k.whoosh(bloodshot.ms(13250), 800.0, 240.0, 1300.0, 0.4, -0.6, .Accent)
+    // 4. The line. This is the sound of the test shot, 14 seconds later.
+    k.sub_lock(bloodshot.ms(14000), 41.0, 41.0, 3000.0, 0.16)
+    k.whoosh(bloodshot.ms(15750), 1300.0, 240.0, 1500.0, -0.6, 0.6, .Hero)
+    k.sub_lock(bloodshot.ms(17150), 70.0, 38.0, 500.0, 0.34)
+    let pulls: [u64; 3] = [17250, 18200, 19080]
+    for i in 0..3u64 {
+        let f = i.to_f64()
+        k.friction(bloodshot.ms(pulls[i]), 640.0 + 110.0 * f, 130.0 + 80.0 * f, 420.0 + 260.0 * f, -0.4, 0.4, 0.17 + 0.07 * f)
+        k.sub_lock(bloodshot.ms(pulls[i]), 62.0, 34.0, 420.0, 0.26 + 0.05 * f)
+    }
+    // Strings climb in close pairs, so the tension beats against itself.
+    let notes: [f64; 6] = [146.8, 148.3, 220.0, 222.6, 293.7, 311.1]
+    for i in 0..6u64 {
+        let start = 17200 + i * 260
+        k.glide_tone(bloodshot.ms(start), (19990 - start).to_f64(), notes[i], notes[i] * 2.02, -0.5 + 0.2 * i.to_f32(), 0.5 - 0.2 * i.to_f32(), 0.035 + 0.006 * i.to_f64())
+    }
+    // The heart runs faster until the line breaks.
+    let beat: u64 = 17400
+    let step: u64 = 640
+    while beat < 19900 {
+        k.sub_lock(bloodshot.ms(beat), 58.0, 40.0, 130.0, 0.32)
+        k.sub_lock(bloodshot.ms(beat + step / 4), 52.0, 38.0, 110.0, 0.2)
+        beat = beat + step
+        step = std.num.max<u64>(230, step * 82 / 100)
+    }
+    // 5. The snap and the flood.
+    k.tap(bloodshot.ms(20000), 2300.0, 0.25, 70.0, 0.9, 0.0, 1.5)
+    k.strike(bloodshot.ms(20000), .Wood, 410.0, 170.0, 1.0, 0.0, 1.1)
+    k.sub_lock(bloodshot.ms(20000), 95.0, 30.0, 700.0, 0.95)
+    k.sweep(bloodshot.ms(20750), 1050.0, 60.0, 520.0, 0.8, 0.0, 0.0, 0.34)
+    k.sub_lock(bloodshot.ms(21500), 48.0, 27.0, 620.0, 0.36)
+    // 6. The flood runs back into the icon, and the press goes through.
+    k.sweep(bloodshot.ms(23020), 1160.0, 140.0, 1700.0, 0.9, 0.5, 0.0, 0.32)
+    slam(mut k, 24200, 0.6)
+    for i in 0..6u64 { k.tap(bloodshot.ms(24320 + i * 85), 900.0 + 110.0 * i.to_f64(), 0.9, 60.0, 0.4, -0.3 + 0.12 * i.to_f32(), 0.12) }
+    k.mouse_click(bloodshot.ms(26000), 0.1, 0.8)
+    k.sub_lock(bloodshot.ms(26000), 80.0, 40.0, 260.0, 0.5)
+    k.sweep(bloodshot.ms(26250), 700.0, 260.0, 2200.0, 0.9, 0.0, 0.0, 0.26)
+    // 7. The shutter opens. One word turns over.
+    for i in 0..9u64 { k.tap(bloodshot.ms(26860 + i * 38), 1700.0 + 90.0 * i.to_f64(), 0.6, 26.0, 0.8, 0.0, 0.2) }
+    warm(mut k, 27000, 5200.0, 0.034)
+    k.page_flip(bloodshot.ms(29100), 0.0, 0.7)
+    splash(mut k, 29110, 0.3)
+    k.whoosh(bloodshot.ms(31750), 760.0, 240.0, 1300.0, 0.6, -0.4, .Accent)
+    // 8. The price.
+    for i in 0..9u64 { k.key_tick(bloodshot.ms(32500 + i * 88 + (i * 37) % 31), 0.0, 0.5) }
+    k.friction(bloodshot.ms(33500), 1480.0, 110.0, 620.0, 0.2, -0.2, 0.2)
+    k.sweep(bloodshot.ms(33900), 1090.0, 200.0, 1500.0, 0.9, 0.0, 0.0, 0.16)
+    slam(mut k, 35000, 0.7)
+    splash(mut k, 35000, 0.6)
+    for i in 0..3u64 { k.page_flip(bloodshot.ms(35000 + i * 14), -0.6 + 0.6 * i.to_f32(), 0.6) }
+    warm(mut k, 35050, 6500.0, 0.036)
+    // 9. The end.
+    k.whoosh(bloodshot.ms(38200), 1200.0, 260.0, 900.0, 0.0, 0.0, .Accent)
+    slam(mut k, 39800, 0.5)
+    k.chime(bloodshot.ms(40150), 587.3, 1700.0, 0.2, 0.0, 0.12)
+    k.master_clean(-16.0, -1.5)
+}
+
+priv fn slam(mut k: audio.sfx.Track, at: u64, size: f64) {
+    k.sub_lock(bloodshot.ms(at), 105.0, 32.0, 480.0, 0.8 * size)
+    k.strike(bloodshot.ms(at), .Wood, 150.0, 190.0, 0.5, 0.0, 0.7 * size)
+    k.tap(bloodshot.ms(at), 520.0, 0.3, 60.0, 0.8, 0.0, 0.5 * size)
+}
+
+priv fn splash(mut k: audio.sfx.Track, at: u64, size: f64) {
+    k.sweep(bloodshot.ms(at), 420.0, 2600.0, 320.0, 0.7, -0.2, 0.2, 0.34 * size)
+    for i in 0..12u64 {
+        let q = hash(i, at % 97)
+        k.tap(bloodshot.ms(at + 40 + (q * 460.0).to_u64()), 620.0 + 1100.0 * hash(i, 5).to_f64(), 1.7, 42.0, 0.05, -0.7 + 1.4 * hash(i, 8), 0.1 * size)
+    }
+}
+
+/// A soft major chord. It is only in the part after the icon.
+priv fn warm(mut k: audio.sfx.Track, at: u64, long: f64, gain: f64) {
+    let notes: [f64; 5] = [73.4, 146.8, 185.0, 220.0, 293.7]
+    for i in 0..5u64 {
+        k.glide_tone(bloodshot.ms(at + i * 90), long, notes[i], notes[i] * 1.002, -0.4 + 0.2 * i.to_f32(), 0.4 - 0.2 * i.to_f32(), gain)
+    }
+}
+
+/// The snap is the loudest sound. Everything before and after it stays below.
+priv fn mix() -> Vec<bloodshot.GainKey> {
+    [
+        bloodshot.GainKey { at_ns: 0, gain_db: -2.5 }
+        bloodshot.GainKey { at_ns: bloodshot.ms(17000), gain_db: -7.0 }
+        bloodshot.GainKey { at_ns: bloodshot.ms(19970), gain_db: -5.0 }
+        bloodshot.GainKey { at_ns: bloodshot.ms(19995), gain_db: 0.0 }
+        bloodshot.GainKey { at_ns: bloodshot.ms(20900), gain_db: 0.0 }
+        bloodshot.GainKey { at_ns: bloodshot.ms(21480), gain_db: -8.0 }
+        bloodshot.GainKey { at_ns: bloodshot.ms(23000), gain_db: -2.5 }
+    ]
+}
+
+priv fn rounded(half: f32, corner: f32) -> Vec<bloodshot.Point2> {
+    let p: Vec<bloodshot.Point2> = []
+    for q in 0..4u64 {
+        for i in 0..=14u64 {
+            let a = std.f32.PI * 0.5 * (q.to_f32() + i.to_f32() / 14.0)
+            let sx: f32 = if q == 0 || q == 3 { 1.0 } else { -1.0 }
+            let sy: f32 = if q < 2 { 1.0 } else { -1.0 }
+            p.push(bloodshot.pt2(sx * (half - corner) + corner * std.f32.cos(a), sy * (half - corner) + corner * std.f32.sin(a)))
+        }
+    }
+    p
+}
+
+priv fn film() -> bloodshot.Scene<Rig> needs { std.sys.Fs, bloodshot.Host, bloodshot.TextHost } fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let dirs: Vec<bloodshot.V3> = []
+    for i in 0..64u64 {
+        let y = 1.0 - 2.0 * (i.to_f32() + 0.5) / 64.0
+        let a = 2.39996 * i.to_f32() + 0.6 * hash(i, 21)
+        let w = std.f32.sqrt(1.0 - y * y)
+        dirs.push(v(w * std.f32.cos(a), y + 0.14 * (hash(i, 22) - 0.5), w * std.f32.sin(a)).unit())
+    }
+    // The tip of the cursor is at zero. The points run counterclockwise.
+    let tip: [bloodshot.Point2; 7] = [
+        bloodshot.pt2(0.0, 0.0), bloodshot.pt2(0.0, -1.0), bloodshot.pt2(0.23, -0.78), bloodshot.pt2(0.4, -1.17)
+        bloodshot.pt2(0.57, -1.1), bloodshot.pt2(0.41, -0.72), bloodshot.pt2(0.72, -0.71)
+    ]
+    let maps = prints(mut g)?
+    let longs: Vec<f32> = []
+    for i in 0..LINES.len() { longs.push(bloodshot.exact_advance(LINES[i].words, LINES[i].size, ui.FACE_SEMIBOLD)) }
+    let rig = Rig {
+        block: g.add(bloodshot.Mesh3D.slab(v(2.4, 1.5, 1.6), 0.06))
+        floor: g.add(bloodshot.Mesh3D.disc(60.0, 128))
+        panel: g.add(bloodshot.Mesh3D.panel())
+        ball: g.add(bloodshot.Mesh3D.sphere(1.0, 64))
+        pool: g.add_dynamic_mesh(grid(LON, LAT, true), true)?
+        app: g.add(bloodshot.Mesh3D.slab(v(3.3, 2.1, 0.12), 0.03))
+        gate: g.add(bloodshot.Mesh3D.slab(v(3.1, 0.95, 0.2), 0.05))
+        arrow: g.add(bloodshot.Mesh3D.extrude_polygon(tip, [], bloodshot.ExtrudeOptions { depth: 0.2, bevel: 0.03, bevel_segments: 4u32 }))
+        icon: g.add(bloodshot.Mesh3D.extrude_polygon(rounded(1.3, 0.58).view_of(), [], bloodshot.ExtrudeOptions { depth: 0.36, bevel: 0.05, bevel_segments: 6u32 }))
+        blade: g.add(bloodshot.Mesh3D.slab(v(8.0, 9.0, 0.02), 0.006))
+        card: [
+            g.add(bloodshot.Mesh3D.slab(v(2.02, 2.82, 0.07), 0.01)), g.add(bloodshot.Mesh3D.slab(v(2.22, 2.22, 0.07), 0.01))
+            g.add(bloodshot.Mesh3D.slab(v(3.42, 2.14, 0.07), 0.01)), g.add(bloodshot.Mesh3D.slab(v(3.42, 1.9325, 0.07), 0.01))
+        ]
+        price: g.add(bloodshot.Mesh3D.slab(v(1.0, 1.0, 0.012), 0.002))
+        note: g.add(bloodshot.Mesh3D.slab(v(3.06, 0.5, 0.07), 0.01))
+        line_a: g.add_dynamic_mesh(grid(SIDES, RINGS, false), true)?
+        line_b: g.add_dynamic_mesh(grid(SIDES, RINGS, false), true)?
+        line_c: g.add_dynamic_mesh(grid(SIDES, RINGS, false), true)?
+        flood: g.add_dynamic_mesh(grid(LON, LAT, true), true)?
+        dirs: move dirs
+        prints: maps
+        longs: move longs
+        wide: bloodshot.exact_advance("bloodvibe.com", 66.0, ui.FACE_SEMIBOLD)
+    }
+    bloodshot.write_wav_i16(WAV, sound())?
+    let seq = bloodshot.Seq.new()
+    let marks: [u64; 9] = [0, 3000, 8000, 14000, 20000, 23000, 26800, 32000, 38200]
+    let names: [str; 9] = ["Drop", "Limits", "Versions", "Pull", "Snap", "Icon", "Board", "Price", "End"]
+    for i in 0..9u64 {
+        seq.seek(bloodshot.ms(marks[i]))
+        let _ = seq.beat(names[i])
+    }
+    seq.seek(bloodshot.ms(LENGTH_MS))
+    bloodshot.Scene<Rig> {
+        title: "v4", duration_ns: bloodshot.ms(LENGTH_MS), rig: move rig, geometry: move g
+        spec: bloodshot.CanvasSpec { fps: bloodshot.Fps(30u32), ..bloodshot.CanvasSpec.hd1080p60() }
+        tl: seq.compile_timeline()?, audio: [bloodshot.AudioClip { fade_out_ns: bloodshot.ms(700), gain_keys: mix(), ..bloodshot.AudioClip.single(WAV) }]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try {
+            bloodshot.run_cli(film()?)
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln(e.detail)
+                1u8
+            }
+        }
+    }
+}
