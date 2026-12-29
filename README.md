@@ -1,8 +1,8 @@
 # BloodVibe for Mac
 
-This page holds the downloads of BloodVibe for Mac. There is no download yet.
+Download: https://github.com/semperi/bloodvibe-downloads/releases/latest
 
-Each version will have one zip file and a `SHA256SUMS` file, which lets you check the zip.
+BloodVibe needs a Mac with an Apple chip and macOS 15 or later. Each version has one zip file and a `SHA256SUMS` file, which lets you check the zip.
 
 BloodVibe in the browser: https://bloodvibe.com
 
