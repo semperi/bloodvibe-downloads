@@ -55,3 +55,5 @@ The others answer one question each. Open one only when you have that question:
 | [shell](guides/shell.md) | have no MCP, or write a script |
 
 `guide` with the name of a tool, such as `card_add`, gives every field that it takes. In a shell: `bloodvibe api card.add --fields`.
+
+Two Blood programs that write pages for a board: [one price on a poster and a post](examples/one_price.blood), and [slides from plain text](examples/slides.blood).

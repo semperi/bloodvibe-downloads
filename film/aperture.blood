@@ -1,0 +1,542 @@
+namespace bloodshot.aperture
+
+@derive(Copy)
+priv struct Kit {
+    sweep:bloodshot.MeshId
+    panel:bloodshot.MeshId
+    shell:bloodshot.MeshId
+    seam:bloodshot.MeshId
+    foot:bloodshot.MeshId
+    grip:bloodshot.MeshId
+    lug_pad:bloodshot.MeshId
+    lug:bloodshot.MeshId
+    hood:bloodshot.MeshId
+    finder_back:bloodshot.MeshId
+    finder_frame:bloodshot.MeshId
+    finder_mask:bloodshot.MeshId
+    finder_glass:bloodshot.MeshId
+    finder_lip:bloodshot.MeshId
+    shoulder:bloodshot.MeshId
+    gasket:bloodshot.MeshId
+    seat:bloodshot.MeshId
+    seat_line:bloodshot.MeshId
+    barrel:bloodshot.MeshId
+    knurl:bloodshot.MeshId
+    barrel_line:bloodshot.MeshId
+    face_lip:bloodshot.MeshId
+    scale_tick:bloodshot.MeshId
+    scale_dot:bloodshot.MeshId
+    index_mark:bloodshot.MeshId
+    pin:bloodshot.MeshId
+    pin_slot:bloodshot.MeshId
+    inner_trim:bloodshot.MeshId
+    baffle_a:bloodshot.MeshId
+    baffle_b:bloodshot.MeshId
+    baffle_c:bloodshot.MeshId
+    optic:bloodshot.MeshId
+    meter_rim:bloodshot.MeshId
+    meter_black:bloodshot.MeshId
+    bead:bloodshot.MeshId
+    emblem:bloodshot.MeshId
+    dial_base:bloodshot.MeshId
+    dial:bloodshot.MeshId
+    dial_tooth:bloodshot.MeshId
+    dial_line:bloodshot.MeshId
+    dial_cap:bloodshot.MeshId
+    dial_slot:bloodshot.MeshId
+    shutter_rim:bloodshot.MeshId
+    shutter_gap:bloodshot.MeshId
+    shutter:bloodshot.MeshId
+    counter_rim:bloodshot.MeshId
+    counter_center:bloodshot.MeshId
+}
+
+priv fn lacquer() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(229,53,24),
+        roughness:0.285,
+        metallic:0.045,
+        clearcoat:0.64
+    }
+}
+
+priv fn vermilion() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(208,42,19),
+        roughness:0.31,
+        metallic:0.06,
+        clearcoat:0.52
+    }
+}
+
+priv fn wine() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(85,23,17),
+        roughness:0.48,
+        metallic:0.0,
+        clearcoat:0.12
+    }
+}
+
+priv fn porcelain() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(255,235,191),
+        roughness:0.265,
+        metallic:0.015,
+        clearcoat:0.51
+    }
+}
+
+priv fn nickel() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(222,218,204),
+        roughness:0.225,
+        metallic:0.93,
+        clearcoat:0.14
+    }
+}
+
+priv fn polished() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(239,235,220),
+        roughness:0.135,
+        metallic:0.975,
+        clearcoat:0.19
+    }
+}
+
+priv fn brass() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(226,165,83),
+        roughness:0.235,
+        metallic:0.89,
+        clearcoat:0.17
+    }
+}
+
+priv fn charcoal() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(31,32,33),
+        roughness:0.315,
+        metallic:0.61,
+        clearcoat:0.12
+    }
+}
+
+priv fn hard_black() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(17,19,21),
+        roughness:0.245,
+        metallic:0.48,
+        clearcoat:0.24
+    }
+}
+
+priv fn rubber() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(23,22,22),
+        roughness:0.665,
+        metallic:0.0,
+        clearcoat:0.0
+    }
+}
+
+priv fn velvet() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(9,12,15),
+        roughness:0.57,
+        metallic:0.06,
+        clearcoat:0.0
+    }
+}
+
+priv fn optical_glass() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(7,28,37),
+        roughness:0.055,
+        metallic:0.335,
+        clearcoat:1.0
+    }
+}
+
+priv fn finder_finish() -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(20,54,60),
+        roughness:0.085,
+        metallic:0.29,
+        clearcoat:0.92
+    }
+}
+
+priv fn place(m:bloodshot.MeshId,mut s:bloodshot.Scene3D,x:f32,y:f32,z:f32,surface:bloodshot.Material3D) {
+    s.instance(m,bloodshot.Transform3D.at(bloodshot.v3(x,y,z)),surface)
+}
+
+priv fn forward(m:bloodshot.MeshId,mut s:bloodshot.Scene3D,x:f32,y:f32,z:f32,surface:bloodshot.Material3D) {
+    s.instance(m,bloodshot.Transform3D.at(bloodshot.v3(x,y,z)).rotated_about(bloodshot.v3(1.0,0.0,0.0),1.5707963),surface)
+}
+
+priv fn fastener(k:Kit,mut s:bloodshot.Scene3D,x:f32,y:f32,z:f32,a:f32) {
+    forward(k.pin,mut s,x,y,z,nickel())
+    s.instance(k.pin_slot,bloodshot.Transform3D.at(bloodshot.v3(x,y,z+0.009)).rotated_about(bloodshot.v3(0.0,0.0,1.0),a),hard_black())
+}
+
+priv fn lens(k:Kit,mut s:bloodshot.Scene3D,x:f32,y:f32) {
+    forward(k.shoulder,mut s,x,y,0.0,vermilion())
+    forward(k.gasket,mut s,x,y,0.782,rubber())
+    forward(k.seat,mut s,x,y,0.0,nickel())
+    forward(k.seat_line,mut s,x,y,0.872,hard_black())
+    forward(k.barrel,mut s,x,y,0.0,charcoal())
+    for i in 0..96u64 {
+        let a = std.f32.TAU*i.to_f32()/96.0f32
+        let cx = std.f32.cos(a)
+        let cy = std.f32.sin(a)
+        s.instance(k.knurl,bloodshot.Transform3D.at(bloodshot.v3(x+0.794*cx,y+0.794*cy,0.973)).rotated_about(bloodshot.v3(0.0,0.0,1.0),a),hard_black())
+    }
+    forward(k.barrel_line,mut s,x,y,1.079,polished())
+    forward(k.face_lip,mut s,x,y,1.132,hard_black())
+    for i in 0..21u64 {
+        let a = (i.to_f32()-10.0f32)*0.103f32
+        let cx = std.f32.sin(a)
+        let cy = std.f32.cos(a)
+        s.instance(k.scale_tick,bloodshot.Transform3D.at(bloodshot.v3(x+0.699*cx,y+0.699*cy,1.135)).rotated_about(bloodshot.v3(0.0,0.0,1.0),0.0-a),porcelain())
+    }
+    for i in 0..5u64 {
+        let a = (i.to_f32()-2.0f32)*0.515f32
+        let cx = std.f32.sin(a)
+        let cy = std.f32.cos(a)
+        forward(k.scale_dot,mut s,x+0.635*cx,y+0.635*cy,1.136,brass())
+    }
+    place(k.index_mark,mut s,x,y+0.698,1.141,lacquer())
+    fastener(k,mut s,x-0.545,y-0.396,1.136,0.68)
+    fastener(k,mut s,x+0.545,y-0.396,1.136,2.38)
+    forward(k.inner_trim,mut s,x,y,1.125,brass())
+    forward(k.baffle_a,mut s,x,y,1.099,hard_black())
+    forward(k.baffle_b,mut s,x,y,1.063,velvet())
+    forward(k.baffle_c,mut s,x,y,1.030,hard_black())
+    forward(k.optic,mut s,x,y,0.0,optical_glass())
+}
+
+priv fn top_controls(k:Kit,mut s:bloodshot.Scene3D) {
+    let dx = 1.435f32
+    let dz = -0.035f32
+    place(k.dial_base,mut s,dx,2.337,dz,rubber())
+    place(k.dial,mut s,dx,2.373,dz,nickel())
+    for i in 0..64u64 {
+        let a = std.f32.TAU*i.to_f32()/64.0f32
+        let cx = std.f32.cos(a)
+        let cz = std.f32.sin(a)
+        s.instance(k.dial_tooth,bloodshot.Transform3D.at(bloodshot.v3(dx+0.410*cx,2.469,dz+0.410*cz)).yaw(0.0-a),polished())
+    }
+    place(k.dial_line,mut s,dx,2.573,dz,charcoal())
+    place(k.dial_cap,mut s,dx,2.579,dz,polished())
+    s.instance(k.dial_slot,bloodshot.Transform3D.at(bloodshot.v3(dx,2.598,dz)).yaw(0.48),charcoal())
+    let sx = -1.435f32
+    let sz = -0.026f32
+    s.instance(k.dial_base,bloodshot.Transform3D.at(bloodshot.v3(sx,2.336,sz)).scaled(0.89,1.0,0.89),rubber())
+    place(k.shutter_rim,mut s,sx,2.386,sz,polished())
+    place(k.shutter_gap,mut s,sx,2.427,sz,hard_black())
+    place(k.shutter,mut s,sx,2.412,sz,porcelain())
+    place(k.counter_rim,mut s,-0.802,2.338,-0.047,nickel())
+    place(k.counter_center,mut s,-0.802,2.358,-0.047,hard_black())
+    s.instance(k.bead,bloodshot.Transform3D.at(bloodshot.v3(-0.802,2.370,-0.047)).scaled(0.047,0.014,0.047),finder_finish())
+}
+
+priv fn chassis(k:Kit,mut s:bloodshot.Scene3D) {
+    place(k.foot,mut s,-1.395,0.050,-0.012,rubber())
+    place(k.foot,mut s,1.395,0.050,-0.012,rubber())
+    place(k.shell,mut s,0.0,1.200,-0.025,lacquer())
+    s.instance(k.seam,bloodshot.Transform3D.at(bloodshot.v3(0.0,1.200,-0.158)).scaled(1.0,1.0,0.027),wine())
+    for i in 0..8u64 {
+        let h = 0.552f32+i.to_f32()*0.119f32
+        place(k.grip,mut s,2.272,h,0.073,vermilion())
+        place(k.grip,mut s,-2.272,h,0.073,vermilion())
+    }
+    place(k.lug_pad,mut s,2.285,1.713,0.002,wine())
+    place(k.lug_pad,mut s,-2.285,1.713,0.002,wine())
+    forward(k.lug,mut s,2.386,1.713,0.002,polished())
+    forward(k.lug,mut s,-2.386,1.713,0.002,polished())
+    place(k.hood,mut s,0.0,2.346,-0.009,lacquer())
+    place(k.finder_back,mut s,0.0,2.368,0.665,hard_black())
+    place(k.finder_frame,mut s,0.0,2.368,0.695,nickel())
+    place(k.finder_mask,mut s,0.0,2.368,0.753,hard_black())
+    s.instance(k.finder_lip,bloodshot.Transform3D.at(bloodshot.v3(0.0,2.368,0.789)).scaled(1.0,1.0,0.49),charcoal())
+    s.instance(k.finder_glass,bloodshot.Transform3D.at(bloodshot.v3(0.0,2.368,0.814)).scaled(1.0,1.0,0.42),finder_finish())
+    forward(k.meter_rim,mut s,0.0,1.840,0.702,polished())
+    forward(k.meter_black,mut s,0.0,1.840,0.721,hard_black())
+    s.instance(k.bead,bloodshot.Transform3D.at(bloodshot.v3(0.0,1.840,0.727)).scaled(0.081,0.081,0.040),optical_glass())
+    s.instance(k.emblem,bloodshot.Transform3D.at(bloodshot.v3(-0.086,0.484,0.665)).rotated_about(bloodshot.v3(0.0,0.0,1.0),-0.36),porcelain())
+    s.instance(k.emblem,bloodshot.Transform3D.at(bloodshot.v3(0.086,0.484,0.665)).rotated_about(bloodshot.v3(0.0,0.0,1.0),-0.36),porcelain())
+    fastener(k,mut s,-1.925,2.000,0.665,0.77)
+    fastener(k,mut s,1.925,2.000,0.665,2.14)
+}
+
+/// Pull from the first optic. Start the orbit before the dolly and let it
+/// continue after the chassis enters the frame. The warm softbox travels
+/// independently, tracing the two curved lenses and the nickel rims.
+priv fn photograph(k:Kit,mut s:bloodshot.Scene3D,t:f32) {
+    let arc = 1.0f32 - (1.0f32-t)*(1.0f32-t)
+    let u = t*t
+    let tail = (1.0f32-t)*(1.0f32-t)*(1.0f32-t)
+    let pull = u/(u+1.75f32*tail)
+    let azimuth = -0.53f32+0.97f32*arc
+    let radius = 1.88f32+5.25f32*pull
+    let target = bloodshot.v3(-1.044+1.398*pull,1.161+0.18*pull,1.143-0.841*pull)
+    let eye = target.add(bloodshot.v3(radius*std.f32.sin(azimuth),-0.11+1.79*arc,radius*std.f32.cos(azimuth)))
+    let distance = target.sub(eye).length()
+    let camera = bloodshot.Camera3D.photograph(eye,target,distance,0.36,0.638,11.0)
+    s.begin(camera,bloodshot.Trace3D {
+        spp:48u32,
+        bounces:3u32,
+        denoise_passes:3u32,
+        coverage_filter:0.7,
+        environment:bloodshot.v3(0.082,0.061,0.052),
+        exposure:1.04
+    })
+    place(k.sweep,mut s,0.0,0.0,0.0,bloodshot.Material3D {
+        albedo:bloodshot.V3.srgb(55,41,38),
+        roughness:0.155,
+        metallic:0.3,
+        clearcoat:0.45,
+        emission:bloodshot.v3(0.0075,0.0048,0.0040)
+    })
+    chassis(k,mut s)
+    top_controls(k,mut s)
+    lens(k,mut s,-1.044,1.116)
+    lens(k,mut s,1.044,1.116)
+    s.area_light(k.panel,bloodshot.v3(-5.4+2.6*arc,5.0,3.8),bloodshot.v3(-0.28,1.12,0.30),bloodshot.v3(0.0,1.0,0.0),2.75,3.85,bloodshot.v3(180.0,148.0,130.0))
+    s.area_light(k.panel,bloodshot.v3(4.05,3.85,4.35),bloodshot.v3(0.35,1.16,0.54),bloodshot.v3(0.0,1.0,0.0),0.75,3.30,bloodshot.v3(50.0,53.0,63.0))
+    s.area_light(k.panel,bloodshot.v3(1.60,5.95,-2.80),bloodshot.v3(0.10,1.38,-0.10),bloodshot.v3(0.0,0.0,1.0),4.20,1.05,bloodshot.v3(252.0,45.0,14.0))
+    s.area_light(k.panel,bloodshot.v3(1.95-4.1*arc,3.20,5.10),bloodshot.v3(-0.20,1.08,0.82),bloodshot.v3(0.0,1.0,0.0),0.38,1.54,bloodshot.v3(15.0,17.0,20.0))
+}
+impl bloodshot.Painter for Kit {
+    fn draw(k:Kit,sample:bloodshot.Sample,mut stage:bloodshot.Stage,mut view:ui.View<bloodshot.PreviewMsg>) {
+        view.stack("Twinwink 35",ui.Box { w:ui.Sizing.Fill,h:ui.Sizing.Fill }) { mut _root =>
+            photograph(k,mut stage.scene3d,sample.t_ns.to_f32()/4000000000.0f32)
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.studio_neutral())
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Kit> fails { bloodshot.Error } {
+    let meshes = bloodshot.Geometry3D {}
+    let rig = Kit {
+        sweep:meshes.add(bloodshot.Mesh3D.cyclorama(24.0,8.0,-5.0,2.6,10.0)),
+        panel:meshes.add(bloodshot.Mesh3D.panel()),
+        shell:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(4.600,2.280,1.430),0.480)),
+        seam:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(4.610,2.290,1.100),0.482)),
+        foot:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.965,0.100,0.760),0.044)),
+        grip:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.104,0.059,0.371),0.026)),
+        lug_pad:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.093,0.325,0.284),0.040)),
+        lug:meshes.add(bloodshot.Mesh3D.ring(0.065,0.134,0.103,0.023,96)),
+        hood:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(1.045,0.748,1.300),0.220)),
+        finder_back:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.894,0.538,0.168),0.080)),
+        finder_frame:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.850,0.494,0.165),0.078)),
+        finder_mask:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.733,0.391,0.098),0.047)),
+        finder_lip:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.630,0.323,0.133),0.061)),
+        finder_glass:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.559,0.267,0.124),0.058)),
+        shoulder:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,0.390),
+            bloodshot.profile3d(0.882,0.390),
+            bloodshot.profile3d(0.925,0.425),
+            bloodshot.profile3d(0.946,0.469),
+            bloodshot.profile3d(0.954,0.520),
+            bloodshot.profile3d(0.954,0.667),
+            bloodshot.profile3d(0.950,0.700),
+            bloodshot.profile3d(0.941,0.727),
+            bloodshot.profile3d(0.925,0.749),
+            bloodshot.profile3d(0.902,0.765),
+            bloodshot.profile3d(0.875,0.774),
+            bloodshot.profile3d(0.845,0.777),
+            bloodshot.profile3d(0.000,0.777)
+        ],128)),
+        gasket:meshes.add(bloodshot.Mesh3D.ring(0.725,0.892,0.054,0.013,128)),
+        seat:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,0.793),
+            bloodshot.profile3d(0.844,0.793),
+            bloodshot.profile3d(0.860,0.798),
+            bloodshot.profile3d(0.869,0.810),
+            bloodshot.profile3d(0.871,0.824),
+            bloodshot.profile3d(0.871,0.848),
+            bloodshot.profile3d(0.867,0.857),
+            bloodshot.profile3d(0.855,0.867),
+            bloodshot.profile3d(0.844,0.872),
+            bloodshot.profile3d(0.000,0.872)
+        ],128)),
+        seat_line:meshes.add(bloodshot.Mesh3D.ring(0.817,0.833,0.009,0.003,128)),
+        barrel:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,0.843),
+            bloodshot.profile3d(0.770,0.843),
+            bloodshot.profile3d(0.790,0.854),
+            bloodshot.profile3d(0.799,0.869),
+            bloodshot.profile3d(0.802,0.886),
+            bloodshot.profile3d(0.796,0.899),
+            bloodshot.profile3d(0.790,0.908),
+            bloodshot.profile3d(0.790,1.050),
+            bloodshot.profile3d(0.798,1.061),
+            bloodshot.profile3d(0.799,1.074),
+            bloodshot.profile3d(0.794,1.090),
+            bloodshot.profile3d(0.780,1.109),
+            bloodshot.profile3d(0.762,1.124),
+            bloodshot.profile3d(0.743,1.132),
+            bloodshot.profile3d(0.565,1.132),
+            bloodshot.profile3d(0.549,1.127),
+            bloodshot.profile3d(0.530,1.112),
+            bloodshot.profile3d(0.509,1.092),
+            bloodshot.profile3d(0.481,1.059),
+            bloodshot.profile3d(0.451,1.025),
+            bloodshot.profile3d(0.434,0.992),
+            bloodshot.profile3d(0.000,0.992)
+        ],128)),
+        knurl:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.035,0.026,0.159),0.008)),
+        barrel_line:meshes.add(bloodshot.Mesh3D.ring(0.782,0.801,0.012,0.004,128)),
+        face_lip:meshes.add(bloodshot.Mesh3D.ring(0.743,0.763,0.021,0.006,128)),
+        scale_tick:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.012,0.051,0.010),0.003)),
+        scale_dot:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,-0.006),
+            bloodshot.profile3d(0.013,-0.006),
+            bloodshot.profile3d(0.013,0.003),
+            bloodshot.profile3d(0.010,0.006),
+            bloodshot.profile3d(0.000,0.006)
+        ],96)),
+        index_mark:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.027,0.067,0.013),0.005)),
+        pin:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,-0.019),
+            bloodshot.profile3d(0.037,-0.019),
+            bloodshot.profile3d(0.042,-0.014),
+            bloodshot.profile3d(0.042,0.002),
+            bloodshot.profile3d(0.038,0.007),
+            bloodshot.profile3d(0.000,0.007)
+        ],96)),
+        pin_slot:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.054,0.010,0.006),0.002)),
+        inner_trim:meshes.add(bloodshot.Mesh3D.ring(0.536,0.557,0.019,0.005,128)),
+        baffle_a:meshes.add(bloodshot.Mesh3D.ring(0.502,0.537,0.034,0.006,128)),
+        baffle_b:meshes.add(bloodshot.Mesh3D.ring(0.469,0.515,0.035,0.005,128)),
+        baffle_c:meshes.add(bloodshot.Mesh3D.ring(0.434,0.482,0.034,0.005,128)),
+        optic:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,0.952),
+            bloodshot.profile3d(0.432,0.952),
+            bloodshot.profile3d(0.447,0.961),
+            bloodshot.profile3d(0.447,0.994),
+            bloodshot.profile3d(0.438,1.006),
+            bloodshot.profile3d(0.425,1.021),
+            bloodshot.profile3d(0.412,1.032),
+            bloodshot.profile3d(0.400,1.041),
+            bloodshot.profile3d(0.380,1.056),
+            bloodshot.profile3d(0.360,1.070),
+            bloodshot.profile3d(0.340,1.083),
+            bloodshot.profile3d(0.320,1.094),
+            bloodshot.profile3d(0.300,1.105),
+            bloodshot.profile3d(0.280,1.114),
+            bloodshot.profile3d(0.260,1.123),
+            bloodshot.profile3d(0.240,1.132),
+            bloodshot.profile3d(0.220,1.140),
+            bloodshot.profile3d(0.200,1.147),
+            bloodshot.profile3d(0.180,1.153),
+            bloodshot.profile3d(0.160,1.159),
+            bloodshot.profile3d(0.140,1.164),
+            bloodshot.profile3d(0.120,1.168),
+            bloodshot.profile3d(0.100,1.171),
+            bloodshot.profile3d(0.080,1.174),
+            bloodshot.profile3d(0.060,1.176),
+            bloodshot.profile3d(0.040,1.178),
+            bloodshot.profile3d(0.020,1.179),
+            bloodshot.profile3d(0.000,1.1793)
+        ],128)),
+        meter_rim:meshes.add(bloodshot.Mesh3D.ring(0.102,0.145,0.066,0.014,96)),
+        meter_black:meshes.add(bloodshot.Mesh3D.ring(0.071,0.112,0.042,0.009,96)),
+        bead:meshes.add(bloodshot.Mesh3D.sphere(1.0,3)),
+        emblem:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.101,0.272,0.116),0.048)),
+        dial_base:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,-0.086),
+            bloodshot.profile3d(0.412,-0.086),
+            bloodshot.profile3d(0.433,-0.067),
+            bloodshot.profile3d(0.439,-0.039),
+            bloodshot.profile3d(0.439,0.023),
+            bloodshot.profile3d(0.430,0.036),
+            bloodshot.profile3d(0.414,0.043),
+            bloodshot.profile3d(0.000,0.043)
+        ],96)),
+        dial:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,0.000),
+            bloodshot.profile3d(0.384,0.000),
+            bloodshot.profile3d(0.405,0.010),
+            bloodshot.profile3d(0.416,0.025),
+            bloodshot.profile3d(0.416,0.037),
+            bloodshot.profile3d(0.404,0.047),
+            bloodshot.profile3d(0.404,0.153),
+            bloodshot.profile3d(0.416,0.164),
+            bloodshot.profile3d(0.416,0.176),
+            bloodshot.profile3d(0.408,0.188),
+            bloodshot.profile3d(0.389,0.198),
+            bloodshot.profile3d(0.356,0.200),
+            bloodshot.profile3d(0.000,0.200)
+        ],96)),
+        dial_tooth:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.028,0.128,0.021),0.006)),
+        dial_line:meshes.add(bloodshot.Mesh3D.ring(0.292,0.306,0.012,0.003,96)),
+        dial_cap:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,-0.013),
+            bloodshot.profile3d(0.233,-0.013),
+            bloodshot.profile3d(0.242,-0.005),
+            bloodshot.profile3d(0.242,0.005),
+            bloodshot.profile3d(0.231,0.015),
+            bloodshot.profile3d(0.000,0.015)
+        ],96)),
+        dial_slot:meshes.add(bloodshot.Mesh3D.slab(bloodshot.v3(0.288,0.012,0.034),0.005)),
+        shutter_rim:meshes.add(bloodshot.Mesh3D.ring(0.261,0.365,0.108,0.024,96)),
+        shutter_gap:meshes.add(bloodshot.Mesh3D.ring(0.223,0.278,0.041,0.008,96)),
+        shutter:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,0.000),
+            bloodshot.profile3d(0.205,0.000),
+            bloodshot.profile3d(0.231,0.019),
+            bloodshot.profile3d(0.242,0.043),
+            bloodshot.profile3d(0.242,0.130),
+            bloodshot.profile3d(0.235,0.155),
+            bloodshot.profile3d(0.220,0.174),
+            bloodshot.profile3d(0.197,0.188),
+            bloodshot.profile3d(0.175,0.193),
+            bloodshot.profile3d(0.135,0.190),
+            bloodshot.profile3d(0.090,0.185),
+            bloodshot.profile3d(0.045,0.181),
+            bloodshot.profile3d(0.000,0.180)
+        ],96)),
+        counter_rim:meshes.add(bloodshot.Mesh3D.ring(0.085,0.122,0.063,0.012,96)),
+        counter_center:meshes.add(bloodshot.Mesh3D.lathe([
+            bloodshot.profile3d(0.000,-0.049),
+            bloodshot.profile3d(0.093,-0.049),
+            bloodshot.profile3d(0.093,0.006),
+            bloodshot.profile3d(0.084,0.012),
+            bloodshot.profile3d(0.000,0.012)
+        ],96))
+    }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Twinwink 35")
+    seq.seek(bloodshot.ms(4000))
+    bloodshot.Scene<Kit> {
+        title:"Twinwink 35",
+        duration_ns:bloodshot.ms(4000),
+        rig:rig,
+        geometry:move meshes,
+        spec:bloodshot.CanvasSpec {
+            width_px:bloodshot.EvenPx(1280u32),
+            height_px:bloodshot.EvenPx(720u32),
+            fps:bloodshot.Fps(24u32),
+            ..bloodshot.CanvasSpec.hd1080p60()
+        },
+        tl:seq.compile_timeline()?,
+        audio:[]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try {
+            bloodshot.run_cli(film()?)
+        } catch {
+            e => {
+                std.sys.Stdio.eprintln(e.detail)
+                1u8
+            }
+        }
+    }
+}

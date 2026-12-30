@@ -1,0 +1,94 @@
+/// One offer as a poster and a post. The price is written once, so both pages always agree.
+///
+/// `blood run one_price.blood -- FOLDER "$14.50"` writes `offer.css`, `poster.html` and `post.html`.
+/// Give the folder of a BloodVibe board: the cards come to the board alone. Run it again with another
+/// price, and both cards repaint. The shop is invented.
+namespace one_price
+
+pub struct Offer { pub shop: str, pub dish: str, pub price: str, pub when: str }
+
+/// A text as HTML shows it, letter for letter.
+priv fn safe(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+/// The look that both pages share.
+priv const STYLE: str = """
+* { box-sizing: border-box; margin: 0 }
+body { background: #c8321f; color: #fff3df; font-family: "Helvetica Neue", Arial, sans-serif; font-weight: 700 }
+main { width: 100%; height: 100vh; display: flex; flex-direction: column; justify-content: space-between }
+h1 { font-weight: 800; line-height: .9; letter-spacing: -.04em }
+.price { color: #ffc53d; font-weight: 800; line-height: .8; letter-spacing: -.05em }
+"""
+
+/// A page of one size. `css` holds only what this shape needs.
+priv fn page(o: Offer, title: str, size: str, css: str) -> str {
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <title>$title</title>
+    <meta name="canvas-viewport" content="$size">
+    <link rel="stylesheet" href="./offer.css">
+    <style>$css</style>
+    </head>
+    <body><main>
+    <h1>${safe(o.dish)}</h1>
+    <p class="price">${safe(o.price)}</p>
+    <p class="facts">${safe(o.when)}<br>${safe(o.shop)}</p>
+    </main></body>
+    </html>
+    """
+}
+
+/// An A3 poster: the price is read from across the street.
+pub fn poster(o: Offer) -> str {
+    page(o, "Poster", "1123x1587", "main { padding: 84px } h1 { font-size: 190px } .price { font-size: 330px } .facts { font-size: 50px; line-height: 1.25 }")
+}
+
+/// A 4:5 post: every word is read on a phone.
+pub fn post(o: Offer) -> str {
+    page(o, "Post", "1080x1350", "main { padding: 72px } h1 { font-size: 176px } .price { font-size: 315px } .facts { font-size: 54px; line-height: 1.2 }")
+}
+
+/// Writes the stylesheet and both pages into `folder`, over an older run.
+pub fn write(folder: str, o: Offer) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text(std.path.join(folder, "offer.css"), STYLE)?
+    std.sys.write_text(std.path.join(folder, "poster.html"), poster(o))?
+    std.sys.write_text(std.path.join(folder, "post.html"), post(o))?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2 {
+            std.sys.Stdio.eprintln("usage: blood run one_price.blood -- FOLDER PRICE")
+            return 2
+        }
+        let offer = Offer { shop: "Amber Street Kitchen", dish: "Charred Butter Chicken", price: args[1].clone(), when: "Weekday lunch" }
+        write(args[0], offer) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("cannot write to ${args[0]}")
+                return 1
+            }
+        }
+        0
+    }
+}
+
+test "a new price reaches both pages" {
+    provide { std.sys.MemFs } {
+        let o = Offer { shop: "Salt & Ember", dish: "Soup", price: "$$13.50", when: "Today" }
+        write("/board", o)?
+        o.price = "$$14.50"
+        write("/board", o)?
+        for name in ["/board/poster.html", "/board/post.html"] {
+            let html = std.sys.Fs.read_text(name)?
+            assert html.contains("$$14.50")
+            assert !html.contains("$$13.50")
+            assert html.contains("Salt &amp; Ember")
+        }
+    }
+}

@@ -1,0 +1,5 @@
+/// Small programs that make pages for a BloodVibe board.
+Package {
+    name: "bloodvibe_examples"
+    caps: [.Env, .Fs, .Stdio]
+}

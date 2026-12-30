@@ -22,8 +22,19 @@ BloodVibe is written in [Blood](https://github.com/anomalyco/blood). It grew out
 
 [`film/film.blood`](film/film.blood) is the source of our launch film. It is a Bloodshot scene and does not build alone: it needs the Bloodshot source, two fonts and two pictures that are not in this repo.
 
+[`film/aperture.blood`](film/aperture.blood) is the camera from our website. It needs the Bloodshot source too.
+
 ## Skill for your coding agent
 
 [`skills/bloodvibe`](skills/bloodvibe/SKILL.md) tells an agent how to work on a BloodVibe board. It has 16 guides, the same ones as on [bloodvibe.com](https://bloodvibe.com/SKILL.md).
+
+Two small Blood programs in [`examples`](skills/bloodvibe/examples) make pages for a board. They need Blood 0.0.25. Run them in that folder, with the folder of your board:
+
+```sh
+blood run one_price.blood -- ~/my-board '$14.50'
+blood run slides.blood -- ~/my-board < talk.txt
+```
+
+The first writes a poster and a post with the same price. The second makes one slide from each block of text.
 
 © 2026 Nuxa, Inc.

@@ -1,0 +1,118 @@
+/// Slides from plain text: one page for each block of text.
+///
+/// `blood run slides.blood -- FOLDER < talk.txt` writes `slides.css`, `slide-01.html`, `slide-02.html`
+/// and so on. An empty line starts a new slide. Its first line is the title, the others are its points.
+/// Give the folder of a BloodVibe board: the slides come to the board in their order.
+namespace slides
+
+pub struct Slide { pub title: str, pub points: Vec<str> }
+
+/// Reads the blocks of `text`. Empty lines between them do not count.
+pub fn parse(text: str) -> Vec<Slide> {
+    let out: Vec<Slide> = []
+    let fresh = true
+    for raw in text.lines() {
+        let line = raw.trim()
+        if line.is_empty() {
+            fresh = true
+        } else if fresh {
+            out.push(Slide { title: line, points: [] })
+            fresh = false
+        } else {
+            let last = out.len() - 1
+            out[last].points.push(line)
+        }
+    }
+    out
+}
+
+/// A text as HTML shows it, letter for letter.
+priv fn safe(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+priv const STYLE: str = """
+* { box-sizing: border-box; margin: 0 }
+body { background: #f4efe4; color: #17201b; font-family: "Helvetica Neue", Arial, sans-serif }
+main { width: 100%; height: 100vh; padding: 110px 120px; display: flex; flex-direction: column; justify-content: space-between }
+h1 { max-width: 1500px; font-size: 132px; font-weight: 700; line-height: 1; letter-spacing: -.035em }
+ul { padding: 0; list-style: none }
+li { padding: 26px 0; border-top: 3px solid #17201b; font-size: 52px; line-height: 1.2 }
+.lead { background: #17513b; color: #f4efe4 }
+.lead h1 { font-size: 208px }
+"""
+
+/// The page of slide `n`, counted from 1. A slide without points is one large sentence.
+pub fn html(s: Slide, n: u64) -> str {
+    let points = ""
+    for p in s.points {
+        points.push("<li>${safe(p)}</li>")
+    }
+    let list = if points.is_empty() { "" } else { "<ul>$points</ul>" }
+    let kind = if points.is_empty() { " class=\"lead\"" } else { "" }
+    """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <title>$n. ${safe(s.title)}</title>
+    <meta name="canvas-viewport" content="1920x1080">
+    <link rel="stylesheet" href="./slides.css">
+    </head>
+    <body$kind><main><h1>${safe(s.title)}</h1>$list</main></body>
+    </html>
+    """
+}
+
+/// `slide-01.html`: the zero keeps ten slides in order.
+priv fn file_name(n: u64) -> str {
+    let zero = if n < 10 { "0" } else { "" }
+    "slide-$zero$n.html"
+}
+
+/// Writes all slides into `folder`, over an older run, and answers how many there are.
+pub fn write(folder: str, text: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all = parse(text)
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text(std.path.join(folder, "slides.css"), STYLE)?
+    for i in 0..all.len() {
+        std.sys.write_text(std.path.join(folder, file_name(i + 1)), html(all[i], i + 1))?
+    }
+    all.len()
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 1 {
+            std.sys.Stdio.eprintln("usage: blood run slides.blood -- FOLDER < talk.txt")
+            return 2
+        }
+        try {
+            let text = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+            let count = write(args[0], text)?
+            std.sys.Stdio.write_out("$count slides\n")?
+            0
+        } catch {
+            std.sys.IoError { .. } => 1,
+            std.Malformed { .. } => 1,
+        }
+    }
+}
+
+test "an empty line starts a slide" {
+    let all = parse("\nOne\n\n\nTwo\n  a < b\nc\n")
+    assert all.len() == 2
+    assert all[0].points.is_empty()
+    assert all[1].title == "Two"
+    assert all[1].points.len() == 2
+    assert html(all[1], 2).contains("<li>a &lt; b</li>")
+}
+
+test "slides keep their order" {
+    provide { std.sys.MemFs } {
+        assert write("/board", "a\n\nb\n\nc\n\nd\n\ne\n\nf\n\ng\n\nh\n\ni\n\nj")? == 10
+        assert std.sys.Fs.read_text("/board/slide-01.html")?.contains("<h1>a</h1>")
+        assert std.sys.Fs.read_text("/board/slide-10.html")?.contains("<h1>j</h1>")
+    }
+}
