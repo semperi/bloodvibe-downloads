@@ -22,7 +22,7 @@ BloodVibe is written in [Blood](https://github.com/anomalyco/blood). It grew out
 
 [`film/film.blood`](film/film.blood) is the source of our launch film. It is a Bloodshot scene and does not build alone: it needs the Bloodshot source, two fonts and two pictures that are not in this repo.
 
-[`film/aperture.blood`](film/aperture.blood) is the camera from our website. It needs the Bloodshot source too.
+[`film/aperture.blood`](film/aperture.blood) is a second Bloodshot scene, a 3D camera. It needs the Bloodshot source too.
 
 ## Skill for your coding agent
 
